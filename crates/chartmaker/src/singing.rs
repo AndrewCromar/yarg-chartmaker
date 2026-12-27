@@ -267,8 +267,10 @@ pub fn agreeing(a: &[Word], b: &[Word]) -> Vec<usize> {
     let plain = |words: &[Word]| -> Vec<Word> {
         words.iter().map(|w| Word { letters: same_sound(&w.letters), ..w.clone() }).collect()
     };
+    // Words that are exactly the same count even if they'd pair up differently below.
+    let mut same: Vec<usize> = shared(a, b).into_iter().map(|p| p.0).collect();
     let (a, b) = (plain(a), plain(b));
-    let mut same: Vec<usize> = shared(&a, &b).into_iter().map(|p| p.0).collect();
+    same.extend(shared(&a, &b).into_iter().map(|p| p.0));
     let run = |words: &[Word]| words.iter().flat_map(|w| w.letters.clone()).collect::<Vec<u8>>();
     for (ours, theirs) in differences(&a, &b) {
         // Like "every time" and "everytime".
@@ -277,6 +279,7 @@ pub fn agreeing(a: &[Word], b: &[Word]) -> Vec<usize> {
         }
     }
     same.sort();
+    same.dedup();
     same
 }
 
@@ -530,6 +533,8 @@ pub mod tests {
         assert_eq!(agree("Are you OK now", "are you okay now"), [0, 1, 2, 3]);
         assert_eq!(agree("Everytime I'm runnin' oooooh", "every time im running ooh"), [0, 1, 2, 3]);
         assert_eq!(agree("It's all right 'cause", "its alright cuz"), [0, 1, 2, 3]);
+        // Stutters that look alike don't take each other's place.
+        assert_eq!(agree("yyyyyou yyyyyyou you", "yyyyyyou you"), [0, 1, 2]);
         // Other words are.
         assert_eq!(agree("and then you left", "and when you left"), [0, 2, 3]);
         assert_eq!(agree("so are you", "so you"), [0, 2]);
