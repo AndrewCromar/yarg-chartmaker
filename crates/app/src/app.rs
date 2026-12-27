@@ -566,13 +566,28 @@ impl App {
     }
 
     fn lyrics_button(&mut self, ui: &mut egui::Ui) {
-        let pack = self.pack().filter(|p| p.is_dir() && self.queue.setup == Setup::Ready);
-        let button = ui.add_enabled(pack.is_some(), Button::new("Fix lyrics…"));
-        if button.on_hover_text("Put the words right in songs you already have").clicked()
-            && let Some(pack) = pack
-        {
-            self.words = Some(WordsWindow::new(ui.ctx(), &pack, self.fixer.clone()));
+        let mix = self.mix_with_lyrics();
+        let button = ui.add_enabled(mix.is_ok(), Button::new("Fix lyrics…"));
+        match mix {
+            Err(why) => drop(button.on_disabled_hover_text(why)),
+            Ok(pack) => {
+                if button.on_hover_text("Put the words right in songs you already have").clicked() {
+                    self.words = Some(WordsWindow::new(ui.ctx(), &pack, self.fixer.clone()));
+                }
+            }
         }
+    }
+
+    /// The folder to put words right in, or why that can't be done now.
+    fn mix_with_lyrics(&self) -> Result<PathBuf, String> {
+        if self.queue.setup != Setup::Ready {
+            return Err("This needs the 2.5 GB download at the top first".into());
+        }
+        let pack = self.pack().ok_or("Choose a mix with songs in it first")?;
+        if !pack.is_dir() {
+            return Err(format!("There's no mix called \"{}\" yet. Choose one that has songs in it", self.mix.trim()));
+        }
+        Ok(pack)
     }
 
     /// Ask before making a whole mix again.
@@ -1073,6 +1088,24 @@ mod tests {
         harness.state().queue.pretend(Setup::Ready);
         wait(&mut harness, |app| app.queue.entries[0].state == State::Done);
         assert!(harness.query_by_label("Download").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn says_why_lyrics_cant_be_fixed() {
+        let dir = scratch("words-why");
+        let pack = dir.join("Songs/Sung");
+        let mut harness = window(&pack);
+        let why = |harness: &Harness<App>| harness.state().mix_with_lyrics().unwrap_err();
+        assert!(why(&harness).contains("no mix called \"Sung\""));
+        harness.get_by_label("Fix lyrics…").hover();
+        harness.run_steps(60);
+        harness.get_by_label_contains("no mix called");
+        harness.state_mut().queue.setup = Setup::Needed;
+        assert!(why(&harness).contains("download"));
+        harness.state_mut().queue.setup = Setup::Ready;
+        std::fs::create_dir_all(&pack).unwrap();
+        assert_eq!(harness.state().mix_with_lyrics(), Ok(pack));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
