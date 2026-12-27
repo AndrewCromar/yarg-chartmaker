@@ -142,6 +142,7 @@ pub fn make_song(
         let stem = session.stem(Part::Vocals);
         // What somebody typed for this song before is still what they want.
         let typed = Lyrics::of(folder).filter(|l| l.whose == Words::Given).map(|l| l.text());
+        let retyped = typed.is_some();
         let sing = || {
             let (timing, voice, work) = (&band.timing, &Audio::open(&stem)?, work.path());
             let singer = Singer { engine, timing, vocals, voice, work, stop };
@@ -151,8 +152,13 @@ pub fn make_song(
             })
         };
         // Without the real words, there are still the ones the engine heard.
-        words = sing().ok().flatten();
+        let sung = sing();
         stop.check()?;
+        words = match sung {
+            // Going on would throw away what somebody typed.
+            Err(why) if retyped => return Err(why.context("couldn't put your words on the singing")),
+            sung => sung.ok().flatten(),
+        };
     }
     if let Some((_, (vocals, _))) = &words {
         made.notes.iter_mut().filter(|n| n.0 == Part::Vocals).for_each(|n| n.2 = vocals.notes.len());

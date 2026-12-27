@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, bail};
-use chartmaker::{Engine, Part, Progress, Settings, Source, Stop, existing_song, fix_lyrics, make_song, songs_in};
+use chartmaker::{
+    Engine, Lyrics, Part, Progress, Settings, Source, Stop, Words, existing_song, fix_lyrics, make_song, songs_in,
+};
 use clap::{Parser, Subcommand};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -105,12 +107,25 @@ fn fix(folders: &[PathBuf], words: Option<&Path>) -> Result<()> {
     let engine = Engine::find(&Engine::home()?, &[Part::Vocals]).context("run `chartmaker setup` first")?;
     let given = words.map(std::fs::read_to_string).transpose().context("reading the words")?;
     let mut songs = Vec::new();
+    let mut skipped = false;
     for folder in folders {
         let folder = std::path::absolute(folder)?;
         match existing_song(&folder) {
             Some(_) => songs.push(folder),
-            None => songs.extend(songs_in(&folder).into_iter().map(|s| s.0)),
+            // Words somebody typed are only replaced when that song is asked for.
+            None => songs.extend(songs_in(&folder).into_iter().map(|s| s.0).filter(|song| {
+                let typed = given.is_none() && Lyrics::of(song).is_some_and(|l| l.whose == Words::Given);
+                if typed {
+                    skipped = true;
+                    let name = song.file_name().unwrap_or_default().to_string_lossy();
+                    say(&format!("{name}\n  has your own words, skipped"));
+                }
+                !typed
+            })),
         }
+    }
+    if songs.is_empty() && skipped {
+        return Ok(());
     }
     if songs.is_empty() || (given.is_some() && songs.len() > 1) {
         bail!("{}", if songs.is_empty() { "there are no songs here" } else { "those words are for one song" });

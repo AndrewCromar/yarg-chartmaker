@@ -45,7 +45,8 @@ for (let at = 0; at < voice.length; at += PIECE) {
   classes = out.logp.dims[2];
   perRow ||= Math.round(piece.length / frames);
   const first = Math.round((at - from) / perRow);
-  const last = until === voice.length ? frames : Math.min(frames, first + Math.round(PIECE / perRow));
+  // Only the last piece goes to the end, or that would be there twice.
+  const last = at + PIECE >= voice.length ? frames : Math.min(frames, first + Math.round(PIECE / perRow));
   rows.push(Buffer.from(Float32Array.from(data.subarray(first * classes, last * classes)).buffer));
 }
 writeFileSync(job.letters, Buffer.concat(rows));

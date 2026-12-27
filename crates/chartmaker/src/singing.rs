@@ -59,7 +59,7 @@ impl Heard {
         }
         // Between any two letters there can be a pause.
         let states = spelled.len() * 2 + 1;
-        let kind = |state: usize| if state % 2 == 0 { 0 } else { spelled[state / 2].kind as usize };
+        let kind = |state: usize| if state.is_multiple_of(2) { 0 } else { spelled[state / 2].kind as usize };
         let mut now = vec![f32::NEG_INFINITY; states];
         let mut before = now.clone();
         let mut steps = vec![0u8; states * rows.len()];
@@ -363,7 +363,7 @@ fn say(digits: &str) -> String {
     let Ok(n) = digits.parse::<usize>() else { return String::new() };
     let below = |n: usize| match n {
         0..20 => SMALL[n].to_string(),
-        _ if n % 10 == 0 => TENS[n / 10].to_string(),
+        _ if n.is_multiple_of(10) => TENS[n / 10].to_string(),
         _ => format!("{}{}", TENS[n / 10], SMALL[n % 10]),
     };
     let below_thousand = |n: usize| match (n / 100, n % 100) {

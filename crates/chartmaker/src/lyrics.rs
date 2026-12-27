@@ -166,7 +166,8 @@ pub fn sung_lines(text: &str) -> Vec<Line> {
             });
             line = rest.trim();
         }
-        let (line, times) = repeats(line);
+        let line = without_word_times(line);
+        let (line, times) = repeats(&line);
         if !line.is_empty() && !is_heading(line) {
             // Only the first one is sung at that time.
             let time = std::iter::once(time).chain(std::iter::repeat(None));
@@ -174,6 +175,21 @@ pub fn sung_lines(text: &str) -> Vec<Line> {
         }
     }
     lines
+}
+
+/// Some say when each word is sung too, like "<00:12.50> First <00:12.90> line".
+fn without_word_times(line: &str) -> String {
+    let is_time = |tag: &str| tag.contains(':') && tag.chars().all(|c| c.is_ascii_digit() || ":.".contains(c));
+    let mut plain = String::new();
+    let mut rest = line;
+    while let Some(start) = rest.find('<') {
+        let Some(length) = rest[start..].find('>') else { break };
+        let end = start + length + 1;
+        plain += if is_time(&rest[start + 1..end - 1]) { &rest[..start] } else { &rest[..end] };
+        rest = &rest[end..];
+    }
+    plain += rest;
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// "La la la (x3)" is that line, three times.
@@ -227,6 +243,8 @@ mod tests {
         assert_eq!(texts, ["First line", "La la", "La la", "My chorus is here"]);
         assert_eq!((lines[0].time, lines[1].time), (Some(12.5), None));
         assert_eq!(repeats("Malcolm X"), ("Malcolm X", 1));
+        let timed = sung_lines("[00:12.50] <00:12.50> First <00:12.90> line <3");
+        assert_eq!((timed[0].text.as_str(), timed[0].time), ("First line <3", Some(12.5)));
     }
 
     #[test]
