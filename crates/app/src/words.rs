@@ -23,6 +23,8 @@ struct Song {
     folder: PathBuf,
     lyrics: Lyrics,
     state: State,
+    /// Words somebody typed that aren't in the song yet.
+    typed: Option<String>,
 }
 
 #[derive(PartialEq)]
@@ -59,7 +61,8 @@ impl WordsWindow {
         let (ctx, folder) = (ctx.clone(), pack.to_path_buf());
         std::thread::spawn(move || {
             let ours = songs_in(&folder).into_iter().filter(|s| s.1.is_replaceable()).map(|s| s.0);
-            let song = |folder: PathBuf| Some(Song { lyrics: Lyrics::of(&folder)?, folder, state: State::Idle });
+            let song =
+                |folder: PathBuf| Some(Song { lyrics: Lyrics::of(&folder)?, folder, state: State::Idle, typed: None });
             let _ = send.send(ours.filter_map(song).collect());
             ctx.request_repaint();
         });
@@ -71,13 +74,16 @@ impl WordsWindow {
         self.songs.iter().flatten().any(|s| s.state == State::Working)
     }
 
-    /// Work through some songs in the background.
+    /// Work through some songs in the background, after any that are being worked on.
     fn fix(&mut self, ctx: &egui::Context, songs: Vec<usize>, given: Option<String>) {
+        if !self.busy() || self.stop.is_stopped() {
+            self.stop = Stop::default();
+        }
         let Some(all) = &mut self.songs else { return };
-        self.stop = Stop::default();
         let mut folders = Vec::new();
         for song in songs {
             all[song].state = State::Working;
+            all[song].typed = given.clone();
             folders.push(all[song].folder.clone());
         }
         let (fixer, stop, report, ctx) = (self.fixer.clone(), self.stop.clone(), self.report.clone(), ctx.clone());
@@ -108,6 +114,7 @@ impl WordsWindow {
                 None => State::Idle,
                 Some(Ok(lyrics)) => {
                     song.lyrics = lyrics;
+                    song.typed = None;
                     State::Fixed
                 }
                 Some(Err(why)) => State::Failed(why),
@@ -137,6 +144,7 @@ impl WordsWindow {
         let songs = self.songs.as_deref().unwrap_or_default();
         let todo: Vec<usize> = (0..songs.len())
             .filter(|i| songs[*i].lyrics.whose == Words::Heard && !matches!(songs[*i].state, State::Failed(_)))
+            .filter(|i| songs[*i].typed.is_none())
             .collect();
         let mut fix = false;
         egui::Panel::bottom("words actions").show(ui, |ui| {
@@ -176,6 +184,7 @@ impl WordsWindow {
                     let (color, status) = match (&song.state, song.lyrics.whose) {
                         (State::Working, _) => (AMBER, "working…".to_string()),
                         (State::Failed(_), _) => (RED, "left as it was".into()),
+                        _ if song.typed.is_some() => (AMBER, "your words aren't saved".into()),
                         (_, Words::Heard) => (weak, "words not checked".into()),
                         (_, Words::Given) => (GREEN, "your words".into()),
                         (_, Words::Real) if unsure == 0 => (GREEN, "real words".into()),
@@ -197,7 +206,8 @@ impl WordsWindow {
             self.fix(ui.ctx(), todo, None);
         }
         if let Some(song) = open {
-            let text = self.text_of(song);
+            let typed = self.songs.iter().flatten().nth(song).and_then(|s| s.typed.clone());
+            let text = typed.unwrap_or_else(|| self.text_of(song));
             self.editor = Some(Editor { song, text });
         }
         close
@@ -226,8 +236,11 @@ impl WordsWindow {
                 // Also to say that the marked lines are right.
                 let checked = whose == Words::Real && !unsure.is_empty() && !editor.text.trim().is_empty();
                 let text = if changed || !checked { "Save" } else { "It's all right" };
-                save = ui.add_enabled(!self.busy() && (changed || checked), Button::new(text)).clicked();
+                save = ui.add_enabled(changed || checked, Button::new(text)).clicked();
                 back = ui.button("Cancel").clicked();
+                if self.busy() {
+                    ui.label("Goes in after the songs being worked on");
+                }
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {

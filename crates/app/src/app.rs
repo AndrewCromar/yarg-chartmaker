@@ -1233,6 +1233,71 @@ mod tests {
     }
 
     #[test]
+    fn typed_words_wait_their_turn() {
+        use chartmaker::{Line, Lyrics, Words};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = scratch("words-wait");
+        let pack = dir.join("Songs/Sung");
+        std::fs::create_dir_all(&pack).unwrap();
+        for name in ["One", "Two"] {
+            chartmaker::write_test_song(&pack.join(format!("Some Band - {name}"))).unwrap();
+        }
+        let mut harness = window(&pack);
+        let (go, works) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (may_go, does_work) = (go.clone(), works.clone());
+        harness.state_mut().fixer = Arc::new(move |_, given, _| {
+            while !may_go.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            anyhow::ensure!(does_work.load(Ordering::Relaxed), "the engine is unwell");
+            let line = |l: &str| Line { text: l.into(), sure: true };
+            Ok(Lyrics { whose: Words::Given, lines: given.unwrap_or("Found").lines().map(line).collect() })
+        });
+        harness.get_by_label("Fix lyrics…").click();
+        harness.run_steps(3);
+        let start = Instant::now();
+        while harness.query_by_label("Fix 2 songs").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the songs weren't found");
+            std::thread::sleep(Duration::from_millis(20));
+            harness.step();
+        }
+        let type_words = |harness: &mut Harness<App>, words: &str| {
+            let field = harness.get_by_role(egui::accesskit::Role::MultilineTextInput);
+            field.focus();
+            field.type_text(words);
+            harness.run_steps(3);
+        };
+        // One is still busy when the words for the other are saved.
+        harness.get_by_label("Some Band - One").click();
+        harness.run_steps(3);
+        type_words(&mut harness, " one");
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        harness.get_by_label("Some Band - Two").click();
+        harness.run_steps(3);
+        type_words(&mut harness, " two");
+        harness.get_by_label("Goes in after the songs being worked on");
+        shot(&mut harness, "words-wait");
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        harness.get_by_label("2 to go");
+        go.store(true, Ordering::Relaxed);
+        wait(&mut harness, |app| app.words.as_ref().is_some_and(|w| !w.busy()));
+        // It didn't work, but what was typed is still there to save again.
+        works.store(true, Ordering::Relaxed);
+        harness.get_by_label("Some Band - Two").click();
+        harness.run_steps(3);
+        let typed = harness.get_by_role(egui::accesskit::Role::MultilineTextInput).value();
+        assert!(typed.is_some_and(|t| t.contains("two")));
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        wait(&mut harness, |app| app.words.as_ref().is_some_and(|w| !w.busy()));
+        harness.get_by_label("Done. Restart YARG to see the new words");
+        shot(&mut harness, "words-saved");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn offers_updates() {
         let mut harness = window(Path::new("/tmp/Songs/Updates"));
         let newer = chartmaker::update::Newer {
