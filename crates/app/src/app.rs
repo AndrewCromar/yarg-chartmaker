@@ -107,6 +107,8 @@ impl App {
         let songs_folder = load("songs folder").map_or_else(usual_songs_folder, PathBuf::from);
         let mix = load("mix").unwrap_or_else(|| "My Songs".into());
         let ctx = cc.egui_ctx.clone();
+        let mut news = News::new(load("test versions").map(|v| v == "yes"));
+        news.check(&cc.egui_ctx);
         let mut queue = Queue::new(move || ctx.request_repaint());
         if let Some(lines) = load("unfinished") {
             queue.resume(&lines);
@@ -138,7 +140,7 @@ impl App {
             update: None,
             words: None,
             fixer: Arc::new(words::with_engine),
-            news: News::check(&cc.egui_ctx),
+            news,
             watch: Watch::default(),
             notifier: Arc::new(notify::show),
         }
@@ -686,7 +688,14 @@ impl App {
         egui::Panel::bottom("actions").show(ui, |ui| {
             ui.add_space(6.0);
             self.bottom_bar(ui);
-            credit(ui);
+            ui.horizontal(|ui| {
+                credit(ui);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("Versions…").on_hover_text("Updates, and what to be told about").clicked() {
+                        self.news.open = true;
+                    }
+                });
+            });
             ui.add_space(4.0);
         });
         if self.queue.entries.is_empty() {
@@ -993,6 +1002,9 @@ impl eframe::App for App {
         storage.set_string("parts", self.parts.iter().map(|p| p.name()).collect::<Vec<_>>().join(","));
         let level = LEVELS.iter().find(|l| l.0 == self.level).map_or("", |l| l.1);
         storage.set_string("level", level.into());
+        if let Some(tests) = self.news.tests {
+            storage.set_string("test versions", if tests { "yes" } else { "no" }.into());
+        }
         storage.set_string("unfinished", self.queue.unfinished());
     }
 }
@@ -1048,6 +1060,7 @@ fn open(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::news::Bar;
     use crate::queue::tests::{VERSION, quick_with, scratch, write_song};
     use egui_kittest::{Harness, kittest::Queryable};
     use stepmaker::Downloader;
@@ -1516,18 +1529,38 @@ mod tests {
     #[test]
     fn offers_updates() {
         let mut harness = window(Path::new("/tmp/Songs/Updates"));
-        let newer = chartmaker::update::Newer {
-            version: "2.1.0".parse().unwrap(),
+        let release = |version: &str| chartmaker::update::Release {
+            version: version.parse().unwrap(),
             page: "https://example.com".into(),
             url: String::new(),
             sha256: String::new(),
         };
-        harness.state_mut().news = News::Offer(newer.clone());
-        harness.run_steps(3);
-        harness.get_by_label("Version 2.1.0 is out");
+        let all = ["99.1.0-alpha.2", "99.0.0", "0.9.0", "0.1.0-alpha.1"].map(release).to_vec();
+        for (level, name) in LEVELS {
+            let app = harness.state_mut();
+            app.level = level;
+            app.news.tests = Some(false);
+            app.news.take(Ok(all.clone()));
+            harness.run_steps(3);
+            harness.get_by_label("Version 99.0.0 is out");
+            shot(&mut harness, &format!("update-{name}"));
+        }
         // This test isn't an installed copy, so it can only point to the page.
         assert!(harness.query_by_label("Update").is_none());
-        harness.state_mut().news = News::Failed(newer, "no internet".into());
+
+        harness.get_by_label("Versions…").click();
+        harness.run_steps(3);
+        shot(&mut harness, "versions");
+        harness.get_by_label("Tell me about test versions too").click();
+        harness.run_steps(3);
+        harness.get_by_label("Version 99.1.0-alpha.2 is out");
+        assert_eq!(harness.state().news.tests, Some(true));
+        harness.state_mut().news.take(Err("no internet".into()));
+        harness.run_steps(3);
+        harness.get_by_label("Couldn't check: no internet");
+        harness.state_mut().news.open = false;
+
+        harness.state_mut().news.bar = Bar::Failed(release("99.0.0"), "no internet".into());
         harness.run_steps(3);
         harness.get_by_label("Couldn't update: no internet");
         harness.get_by_label("Later").click();

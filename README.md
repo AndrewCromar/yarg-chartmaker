@@ -24,9 +24,10 @@ Download the newest version from [Releases](https://github.com/AndrewCromar/yarg
 | Linux | `linux.tar.gz` | Unpack it and run `./install.sh` |
 
 Chartmaker is then in your start menu or Applications, and offers new versions when
-they come out. It asks GitHub for them each time it opens.
+they come out. It asks GitHub for them each time it opens. **Versions…** in the advanced
+window lists them all, and can offer test versions too.
 
-The first time, press **Download**. That gets the engine that listens to songs: about
+The first time you add something, it gets the engine that listens to songs: about
 2.5 GB, once. A graphics card makes it much faster, but it works without one.
 
 To remove it, use **Installed apps** in Windows, drag it to the Trash on a Mac, or run
@@ -39,10 +40,16 @@ The programs aren't signed. If Windows warns you, choose **More info**, then
 
 ## Use
 
-1. Check the output folder at the top. **Autodetect** looks up YARG's songs folder. If
-   YARG has none yet, add the one Chartmaker shows in YARG under **Settings > Songs**.
-2. Drop in songs or folders, or paste a link. Each song takes a few minutes.
-3. Restart YARG.
+1. Paste a link to a song, album or playlist, or drop in songs or folders. Each song
+   takes a few minutes. You can do something else: a notification says when it's all done.
+2. Restart YARG. If Chartmaker says YARG doesn't look in its songs folder yet, add the
+   folder it shows in YARG under **Settings > Songs**.
+
+A playlist becomes a mix with the same name, and so does a folder. Single songs go in a mix
+called `Unsorted`. If you close Chartmaker halfway, it carries on the next time.
+
+**More options** opens a window where you choose the mix yourself, and **Advanced** there has
+every setting. It opens the way you left it.
 
 ### From a link
 
