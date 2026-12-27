@@ -7,6 +7,7 @@ use crate::singing::Heard;
 use crate::{Difficulty, Part, sound};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
 use std::io::{BufRead, BufReader};
@@ -326,7 +327,8 @@ impl Engine {
     /// Get ready to chart one song. `work` is a folder for the engine's own files.
     pub fn open<'a>(&'a self, audio: &'a Path, work: &'a Path, stop: &'a Stop) -> Result<Session<'a>> {
         let manifest = self.read("manifest.json")?;
-        Ok(Session { engine: self, audio, work, stop, sha256: fingerprint_of(audio)?, manifest })
+        let slowly = Cell::new(false);
+        Ok(Session { engine: self, audio, work, stop, sha256: fingerprint_of(audio)?, manifest, slowly })
     }
 }
 
@@ -341,6 +343,8 @@ pub struct Session<'a> {
     stop: &'a Stop,
     sha256: String,
     manifest: Value,
+    /// Whether the graphics card turned out to be no use.
+    slowly: Cell<bool>,
 }
 
 impl Session<'_> {
@@ -365,6 +369,19 @@ impl Session<'_> {
     }
 
     fn run(&self, part: Part, difficulty: Difficulty, seed: u32) -> Result<PathBuf> {
+        if self.slowly.get() {
+            return self.run_on("cpu", part, difficulty, seed);
+        }
+        self.run_on("auto", part, difficulty, seed).or_else(|why| {
+            self.stop.check()?;
+            // Some graphics cards look fine to the engine but can't do it. Without them it takes longer.
+            let folder = self.run_on("cpu", part, difficulty, seed).map_err(|_| why)?;
+            self.slowly.set(true);
+            Ok(folder)
+        })
+    }
+
+    fn run_on(&self, device: &str, part: Part, difficulty: Difficulty, seed: u32) -> Result<PathBuf> {
         let id = generator(part);
         let generators = self.manifest["generators"].as_array().context("the engine lists no models")?;
         let generator = generators.iter().find(|g| g["id"] == *id).with_context(|| format!("no model {id}"))?;
@@ -384,7 +401,7 @@ impl Session<'_> {
             "cacheDir": cache,
             "demucsWorkspace": cache.join("stems"),
             "timingWorkspace": cache.join("timing"),
-            "hardwareMode": "auto",
+            "hardwareMode": device,
             "difficulty": difficulty.name(),
             "generation": { "controls": { "difficulty": difficulty.name(), "seedMode": "fixed", "seed": seed } },
             "engine": { "modelsFolder": self.engine.home.join("models") },
@@ -392,6 +409,8 @@ impl Session<'_> {
         });
         let job_file = folder.join("job.json");
         fs::write(&job_file, serde_json::to_vec_pretty(&job)?)?;
+        // What an earlier try had to say doesn't count.
+        let _ = fs::remove_file(folder.join("result.json"));
         let log = File::create(folder.join("log.txt"))?;
         let mut node = quiet(self.engine.node());
         sound::answer(&mut node)?;
@@ -472,6 +491,37 @@ mod tests {
         assert!(files[3].is_here());
         assert!(engine.needed(&[Part::Guitar]).is_err());
         assert!(Engine::find(home.path(), &[Part::Drums]).is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn does_without_a_graphics_card_that_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, engine) = with_catalog("ID/model.onnx");
+        let manifest = json!({"generators": [{"id": generator(Part::Drums)}, {"id": generator(Part::Vocals)}]});
+        fs::write(home.path().join("engine/engine/manifest.json"), manifest.to_string()).unwrap();
+        fs::create_dir_all(engine.node().parent().unwrap()).unwrap();
+        // Keeps count, and can only do drums, and those only on the processor.
+        let script = r#"#!/bin/sh
+            cd "$(dirname "$4")"; echo >> ../tries
+            if grep -q '"hardwareMode": "cpu"' job.json && grep -q '"jobId": "drums' job.json
+            then echo '{"status": "completed"}' > result.json
+            else echo '{"status": "failed", "error": "no good"}' > result.json; exit 1; fi"#;
+        fs::write(engine.node(), script).unwrap();
+        fs::set_permissions(engine.node(), fs::Permissions::from_mode(0o755)).unwrap();
+        let (audio, work, stop) = (home.path().join("song"), home.path().join("work"), Stop::default());
+        fs::write(&audio, "la").unwrap();
+        let tries = || fs::read_to_string(work.join("tries")).unwrap().lines().count();
+        let session = engine.open(&audio, &work, &stop).unwrap();
+        // Something else is wrong here, so the graphics card isn't to blame.
+        let why = session.run(Part::Vocals, Difficulty::Expert, 1).unwrap_err();
+        assert!(format!("{why:#}").contains("no good"));
+        assert_eq!((tries(), session.slowly.get()), (2, false));
+        session.run(Part::Drums, Difficulty::Expert, 1).unwrap();
+        assert_eq!((tries(), session.slowly.get()), (4, true));
+        // From then on it isn't tried again.
+        session.run(Part::Drums, Difficulty::Hard, 1).unwrap();
+        assert_eq!(tries(), 5);
     }
 
     #[test]
