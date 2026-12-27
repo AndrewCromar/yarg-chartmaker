@@ -262,6 +262,51 @@ pub fn shared(a: &[Word], b: &[Word]) -> Vec<(usize, usize)> {
     pairs
 }
 
+/// The words in `a` that `b` has too, even if it spells or splits them differently.
+pub fn agreeing(a: &[Word], b: &[Word]) -> Vec<usize> {
+    let plain = |words: &[Word]| -> Vec<Word> {
+        words.iter().map(|w| Word { letters: same_sound(&w.letters), ..w.clone() }).collect()
+    };
+    let (a, b) = (plain(a), plain(b));
+    let mut same: Vec<usize> = shared(&a, &b).into_iter().map(|p| p.0).collect();
+    let run = |words: &[Word]| words.iter().flat_map(|w| w.letters.clone()).collect::<Vec<u8>>();
+    for (ours, theirs) in differences(&a, &b) {
+        // Like "every time" and "everytime".
+        if !ours.is_empty() && run(&a[ours.clone()]) == run(&b[theirs]) {
+            same.extend(ours);
+        }
+    }
+    same.sort();
+    same
+}
+
+/// One spelling for words that sound the same but are written in several ways.
+fn same_sound(letters: &[u8]) -> Vec<u8> {
+    const SAME: [(&str, &str); 7] = [
+        ("ok", "okay"),
+        ("alright", "allright"),
+        ("cuz", "cause"),
+        ("coz", "cause"),
+        ("yea", "yeah"),
+        ("woah", "whoa"),
+        ("til", "till"),
+    ];
+    let mut plain = String::new();
+    for c in letters.iter().map(|l| LETTERS.as_bytes()[*l as usize] as char).filter(|c| *c != '\'') {
+        // "Oooooh" is as good as "ooh".
+        if !plain.ends_with(&format!("{c}{c}")) {
+            plain.push(c);
+        }
+    }
+    if let Some(same) = SAME.iter().find(|s| s.0 == plain) {
+        plain = same.1.to_string();
+    } else if plain.len() > 4 && plain.ends_with("ing") {
+        // "Runnin'" and "running".
+        plain.pop();
+    }
+    spell(&plain)
+}
+
 /// The words of some lines. Ones without a letter in them are left out.
 pub fn words<S: AsRef<str>>(lines: &[S]) -> Vec<Word> {
     let mut words = Vec::new();
@@ -477,6 +522,18 @@ pub mod tests {
         line[0].during = Some((900, 950));
         assert!(heard.place(&line).is_some());
         assert_eq!(shared(&words(&["a b c d"]), &words(&["b x d"])), [(1, 0), (3, 2)]);
+    }
+
+    #[test]
+    fn spelling_is_no_disagreement() {
+        let agree = |a: &str, b: &str| agreeing(&words(&[a]), &words(&[b]));
+        assert_eq!(agree("Are you OK now", "are you okay now"), [0, 1, 2, 3]);
+        assert_eq!(agree("Everytime I'm runnin' oooooh", "every time im running ooh"), [0, 1, 2, 3]);
+        assert_eq!(agree("It's all right 'cause", "its alright cuz"), [0, 1, 2, 3]);
+        // Other words are.
+        assert_eq!(agree("and then you left", "and when you left"), [0, 2, 3]);
+        assert_eq!(agree("so are you", "so you"), [0, 2]);
+        assert_eq!(agree("I sing", "I sin"), [0]);
     }
 
     #[test]

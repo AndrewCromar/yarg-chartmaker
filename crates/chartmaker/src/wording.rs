@@ -3,7 +3,7 @@
 
 use crate::chart::{Range, Sung, Timing, Vocals};
 use crate::lyrics::{self, Text};
-use crate::singing::{Heard, Place, Word, alike, letter_count, shared, without_brackets, words};
+use crate::singing::{Heard, Place, Word, agreeing, alike, letter_count, shared, without_brackets, words};
 use std::collections::HashMap;
 
 /// What the engine hears voices at.
@@ -196,7 +196,7 @@ impl Versions {
         let best = heard.best_mix(best, &bare);
         let mut places = vec![Vec::new(); best.len()];
         for version in &self.0 {
-            for (word, _) in shared(&best, &version.words) {
+            for word in agreeing(&best, &version.words) {
                 if !places[word].contains(&version.from) {
                     places[word].push(version.from);
                 }
