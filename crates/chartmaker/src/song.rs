@@ -1,7 +1,8 @@
 //! Making a finished song folder.
 
 use crate::engine::{Engine, Progress};
-use crate::existing::{field, mark, marker, settings};
+use crate::existing::{Words, field, mark, marker, settings};
+use crate::fix::{Lyrics, Singer};
 use crate::midi::{self, Band};
 use crate::programs::Stop;
 use crate::sound::write_wav;
@@ -135,6 +136,29 @@ pub fn make_song(
         return Err(made.failed.pop().map_or_else(|| anyhow::anyhow!("no parts were asked for"), |f| f.1));
     }
 
+    let mut words = None;
+    if let Some(vocals) = &band.vocals {
+        tell(Progress::Wording);
+        let stem = session.stem(Part::Vocals);
+        // What somebody typed for this song before is still what they want.
+        let typed = Lyrics::of(folder).filter(|l| l.whose == Words::Given).map(|l| l.text());
+        let sing = || {
+            let (timing, voice, work) = (&band.timing, &Audio::open(&stem)?, work.path());
+            let singer = Singer { engine, timing, vocals, voice, work, stop };
+            Ok::<_, anyhow::Error>(match typed {
+                Some(text) => singer.given_words(&text, false)?.map(|w| (Words::Given, w)),
+                None => singer.real_words(&source.tags)?.map(|w| (Words::Real, w)),
+            })
+        };
+        // Without the real words, there are still the ones the engine heard.
+        words = sing().ok().flatten();
+        stop.check()?;
+    }
+    if let Some((_, (vocals, _))) = &words {
+        made.notes.iter_mut().filter(|n| n.0 == Part::Vocals).for_each(|n| n.2 = vocals.notes.len());
+        band.vocals = Some(vocals.clone());
+    }
+
     stop.check()?;
     tell(Progress::Writing);
     fs::create_dir_all(songs).with_context(|| format!("creating {}", songs.display()))?;
@@ -150,7 +174,8 @@ pub fn make_song(
     let preview = chorus.map_or(audio.seconds() / 4.0, |s| band.timing.seconds(s.0));
     let ini = song_ini(&source.tags, audio.seconds(), preview, settings.nudge_ms, charted.contains(&Part::Drums));
     fs::write(new.path().join("song.ini"), ini)?;
-    mark(new.path(), &notes, settings, source.tags.link.as_deref())?;
+    let words = words.map(|(whose, (_, lines))| (whose, lines));
+    mark(new.path(), &notes, settings, source.tags.link.as_deref(), words)?;
     if folder.exists() {
         fs::remove_dir_all(folder)?;
     }
@@ -281,7 +306,7 @@ mod tests {
         let tags = Tags { title: "A = B".into(), link: Some("https://example.com".into()), ..Default::default() };
         fs::write(folder.path().join("song.ini"), song_ini(&tags, 1.0, 0.0, 5.0, false)).unwrap();
         let made = Settings { parts: vec![Part::Bass], nudge_ms: 5.0 };
-        mark(folder.path(), b"", &made, tags.link.as_deref()).unwrap();
+        mark(folder.path(), b"", &made, tags.link.as_deref(), None).unwrap();
         let (source, settings) = Source::open(folder.path()).unwrap();
         assert_eq!((source.audio.len(), &source.tags, settings), (2, &tags, made));
         let (whole, before) = (source.listen().unwrap(), tone(0.5));

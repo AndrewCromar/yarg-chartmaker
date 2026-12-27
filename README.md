@@ -59,6 +59,14 @@ MP3, OGG, FLAC, WAV and M4A work as they are. Opus and WMA need
 [ffmpeg](https://ffmpeg.org/download.html) installed. Songs made by
 [Stepmaker](https://github.com/AndrewCromar/stepmania-stepmaker) can be dropped in too.
 
+### Lyrics
+
+Words come from YouTube Music and [LRCLIB](https://lrclib.net), and are timed to the singer. If neither
+knows a song, it keeps what the engine heard.
+
+**Fix lyrics…** does the same for songs you already have, without making them again. Only the singing
+changes. Lines that may be wrong are marked: click a song to correct them, or to paste your own words.
+
 ### More settings
 
 **Advanced** lets you pick the instruments, change a song's title and artist, and move
@@ -76,6 +84,7 @@ The download also has `chartmaker`, which does the same without a window:
 ```bash
 chartmaker setup
 chartmaker make ~/Music/road-trip/*.mp3 -o "YARG Songs/Road Trip"
+chartmaker lyrics "YARG Songs/Road Trip"
 ```
 
 Run `chartmaker --help` for all the options.
@@ -84,6 +93,7 @@ Run `chartmaker --help` for all the options.
 
 - The notes are written by a computer, so expect some odd ones. A good human charter still beats it.
 - Easy can be busier than you'd expect from an official song.
+- Only one voice is written down, so backing vocals sung over the lead can be missing.
 - Keys, harmonies and pro guitar aren't made.
 
 ## Sharing songs

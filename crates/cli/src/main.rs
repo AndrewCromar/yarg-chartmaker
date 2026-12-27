@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use chartmaker::{Engine, Part, Progress, Settings, Source, Stop, existing_song, make_song, songs_in};
+use chartmaker::{Engine, Part, Progress, Settings, Source, Stop, existing_song, fix_lyrics, make_song, songs_in};
 use clap::{Parser, Subcommand};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -35,6 +35,15 @@ enum Do {
         #[arg(long)]
         replace: bool,
     },
+    /// Put the words of finished songs right, without making them again.
+    Lyrics {
+        /// Songs, or folders of songs.
+        #[arg(required = true)]
+        folders: Vec<PathBuf>,
+        /// Use the words in this file, for one song.
+        #[arg(long)]
+        words: Option<PathBuf>,
+    },
     /// List the songs in a folder, and who made them.
     List { folder: PathBuf },
 }
@@ -55,6 +64,7 @@ fn main() -> Result<()> {
         Do::Make { songs, output, parts, replace } => {
             make(&songs, &std::path::absolute(output)?, &Settings { parts, nudge_ms: 0.0 }, replace)
         }
+        Do::Lyrics { folders, words } => fix(&folders, words.as_deref()),
         Do::List { folder } => {
             for (song, kind) in songs_in(&folder) {
                 println!("{} ({kind:?})", song.file_name().unwrap_or_default().to_string_lossy());
@@ -81,6 +91,41 @@ fn make(songs: &[String], output: &Path, settings: &Settings, replace: bool) -> 
             }
             Err(why) => {
                 say(&format!("{song}: {why:#}"));
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} didn't work");
+    }
+    Ok(())
+}
+
+fn fix(folders: &[PathBuf], words: Option<&Path>) -> Result<()> {
+    let engine = Engine::find(&Engine::home()?, &[Part::Vocals]).context("run `chartmaker setup` first")?;
+    let given = words.map(std::fs::read_to_string).transpose().context("reading the words")?;
+    let mut songs = Vec::new();
+    for folder in folders {
+        let folder = std::path::absolute(folder)?;
+        match existing_song(&folder) {
+            Some(_) => songs.push(folder),
+            None => songs.extend(songs_in(&folder).into_iter().map(|s| s.0)),
+        }
+    }
+    if songs.is_empty() || (given.is_some() && songs.len() > 1) {
+        bail!("{}", if songs.is_empty() { "there are no songs here" } else { "those words are for one song" });
+    }
+    let mut failed = 0;
+    for song in songs {
+        say(&song.file_name().unwrap_or_default().to_string_lossy());
+        match fix_lyrics(&engine, &song, given.as_deref(), &Stop::default(), &mut show) {
+            Ok(lyrics) => {
+                let unsure: Vec<_> = lyrics.lines.iter().filter(|l| !l.sure).collect();
+                say(&format!("  {} lines, {} to check", lyrics.lines.len(), unsure.len()));
+                unsure.iter().for_each(|l| say(&format!("  ? {}", l.text)));
+            }
+            Err(why) => {
+                say(&format!("  left as it was: {why:#}"));
                 failed += 1;
             }
         }
@@ -146,6 +191,7 @@ fn show(progress: Progress) {
         Progress::Installing => "installing the engine".into(),
         Progress::Listening => "  listening".into(),
         Progress::Charting(part, difficulty) => format!("  charting {} {}", difficulty.name(), part.name()),
+        Progress::Wording => "  finding the words".into(),
         Progress::Writing => "  writing".into(),
     });
 }

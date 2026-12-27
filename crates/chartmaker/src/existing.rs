@@ -1,6 +1,7 @@
 //! Songs that are already made: whose they are, and what they were made with.
 
 use crate::programs::{fingerprint, own_folder};
+use crate::wording::Line;
 use crate::{Part, Settings};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -66,16 +67,60 @@ pub fn backup_folder() -> Option<PathBuf> {
     own_folder().map(|f| f.join("backups"))
 }
 
+/// Whose words a song has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Words {
+    /// What the engine thought it heard.
+    #[default]
+    Heard,
+    /// The real lyrics.
+    Real,
+    /// What somebody typed.
+    Given,
+}
+
+const WORDS: [(Words, &str); 3] = [(Words::Heard, "heard"), (Words::Real, "real"), (Words::Given, "given")];
+
+/// Add to a song's notes whose words it has and what they are, and that its notes changed.
+pub(crate) fn mark_words(marker: &mut Value, notes: &[u8], words: Words, lines: &[Line]) {
+    marker["notes"] = fingerprint(notes).into();
+    marker["words"] = WORDS.iter().find(|w| w.0 == words).unwrap().1.into();
+    marker["unsure"] = lines.iter().enumerate().filter(|l| !l.1.sure).map(|l| l.0).collect();
+}
+
+/// Whose words a song has, and which of its lines may be wrong.
+pub(crate) fn words(marker: &Value) -> (Words, Vec<usize>) {
+    let whose = WORDS.iter().find(|w| marker["words"] == w.1).map_or(Words::Heard, |w| w.0);
+    let unsure = marker["unsure"].as_array().into_iter().flatten().filter_map(|n| n.as_u64()).map(|n| n as usize);
+    (whose, unsure.collect())
+}
+
+/// Save a song's notes about itself.
+pub(crate) fn save_marker(folder: &Path, marker: &Value) -> Result<()> {
+    fs::write(folder.join(MARKER), format!("{marker:#}\n"))?;
+    let _ = fs::remove_file(folder.join(OLD_MARKER));
+    Ok(())
+}
+
 /// Note down how a song was made, to recognise it and its settings later.
-pub(crate) fn mark(folder: &Path, notes: &[u8], settings: &Settings, link: Option<&str>) -> Result<()> {
-    let marker = json!({
+pub(crate) fn mark(
+    folder: &Path,
+    notes: &[u8],
+    settings: &Settings,
+    link: Option<&str>,
+    words: Option<(Words, Vec<Line>)>,
+) -> Result<()> {
+    let mut marker = json!({
         "version": VERSION,
         "link": link,
         "notes": fingerprint(notes),
         "parts": settings.parts.iter().map(|p| p.name()).collect::<Vec<_>>(),
         "nudge_ms": settings.nudge_ms,
     });
-    Ok(fs::write(folder.join(MARKER), format!("{marker:#}\n"))?)
+    if let Some((whose, lines)) = words {
+        mark_words(&mut marker, notes, whose, &lines);
+    }
+    save_marker(folder, &marker)
 }
 
 pub(crate) fn marker(folder: &Path) -> Option<Value> {
@@ -116,7 +161,9 @@ mod tests {
         assert_eq!(existing_song(&song), Some(Existing::Older));
 
         let made = Settings { parts: vec![Part::Drums, Part::Vocals], nudge_ms: -15.0 };
-        mark(&song, b"notes", &made, None).unwrap();
+        let lines = [true, false].map(|sure| Line { text: "la".into(), sure });
+        mark(&song, b"notes", &made, None, Some((Words::Real, lines.to_vec()))).unwrap();
+        assert_eq!(words(&marker(&song).unwrap()), (Words::Real, vec![1]));
         assert_eq!(existing_song(&song), Some(Existing::Current));
         assert_eq!(settings(&marker(&song).unwrap()), made);
         put("notes.mid", "other notes");

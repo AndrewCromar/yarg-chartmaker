@@ -3,9 +3,11 @@
 
 use crate::chart::{Chart, Vocals};
 use crate::programs::{Stop, download, fingerprint_of, own_folder, quiet, unpack};
+use crate::singing::Heard;
 use crate::{Difficulty, Part, sound};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -106,6 +108,8 @@ pub enum Progress {
     /// Splitting the song into instruments.
     Listening,
     Charting(Part, Difficulty),
+    /// Finding the real words and when they're sung.
+    Wording,
     Writing,
 }
 
@@ -280,12 +284,54 @@ impl Engine {
         Ok(files)
     }
 
+    /// Listen to a voice alone (at 16 kHz) for its letters. Also splits words into syllables.
+    pub fn hear(&self, voice: &[f32], words: &[String], work: &Path, stop: &Stop) -> Result<(Heard, Syllables)> {
+        let manifest = self.read("manifest.json")?;
+        let id = generator(Part::Vocals);
+        let generator = manifest["generators"].as_array().and_then(|g| g.iter().find(|g| g["id"] == *id));
+        let file = |name: &str| work.join(name);
+        fs::write(file("voice.raw"), voice.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>())?;
+        fs::write(file("hear.mjs"), include_str!("hear.mjs"))?;
+        let mut last = Ok(());
+        // Without a graphics card that can do it, it takes longer.
+        for device in ["auto", "cpu"] {
+            let engine = json!({
+                "generatorId": id, "generator": generator, "engine": { "modelsFolder": self.home.join("models") },
+            });
+            let job = json!({
+                "device": device, "voice": file("voice.raw"), "words": words, "engine": engine,
+                "letters": file("letters.raw"), "result": file("heard.json"),
+            });
+            fs::write(file("hear.json"), job.to_string())?;
+            let log = File::create(file("hear.txt"))?;
+            let mut node = quiet(self.node());
+            node.arg(file("hear.mjs")).arg(self.home.join("engine")).arg(file("hear.json"));
+            let mut child = node.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn()?;
+            if stop.wait(&mut child, || {})?.success() {
+                last = Ok(());
+                break;
+            }
+            let log = fs::read_to_string(file("hear.txt")).unwrap_or_default();
+            let why = log.lines().find(|l| l.contains("Error:")).unwrap_or("it said nothing").to_string();
+            last = Err(anyhow!("the engine couldn't hear the singer ({why})"));
+        }
+        last?;
+        let result: Value = serde_json::from_slice(&fs::read(file("heard.json"))?)?;
+        let numbers = fs::read(file("letters.raw"))?;
+        let numbers: Vec<f32> = numbers.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        let step = result["seconds_per_row"].as_f64().context("the engine heard nothing")?;
+        Ok((Heard::new(&numbers, step), serde_json::from_value(result["words"].clone())?))
+    }
+
     /// Get ready to chart one song. `work` is a folder for the engine's own files.
     pub fn open<'a>(&'a self, audio: &'a Path, work: &'a Path, stop: &'a Stop) -> Result<Session<'a>> {
         let manifest = self.read("manifest.json")?;
         Ok(Session { engine: self, audio, work, stop, sha256: fingerprint_of(audio)?, manifest })
     }
 }
+
+/// Words and what they're made of.
+pub type Syllables = HashMap<String, Vec<String>>;
 
 /// One song being charted.
 pub struct Session<'a> {

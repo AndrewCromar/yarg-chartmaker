@@ -9,20 +9,26 @@
 mod chart;
 mod engine;
 mod existing;
+mod fix;
 pub mod game;
+mod lyrics;
 mod midi;
 mod programs;
 mod shelf;
+mod singing;
 mod song;
 mod sound;
 pub mod update;
+mod wording;
 
 pub use engine::{Engine, Progress};
-pub use existing::{Existing, backup_folder, existing_song, songs_in};
+pub use existing::{Existing, Words, backup_folder, existing_song, songs_in};
+pub use fix::{Lyrics, fix_lyrics, write_test_song};
 pub use programs::{Stop, carry_over};
 pub use shelf::Shelf;
 pub use song::{Made, Settings, Source, make_song};
 pub use sound::stand_in;
+pub use wording::Line;
 
 /// A part someone in the band plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

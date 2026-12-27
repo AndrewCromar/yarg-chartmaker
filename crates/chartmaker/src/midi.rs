@@ -4,6 +4,8 @@
 
 use crate::chart::{Range, Sung, Timing, Track, Vocals};
 use crate::{Difficulty, Part};
+use anyhow::{Context, Result, bail, ensure};
+use midly::{MetaMessage, MidiMessage, Smf, Timing as Timebase, TrackEventKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 const STAR_POWER: u8 = 116;
@@ -16,6 +18,8 @@ const FILL: [u8; 5] = [120, 121, 122, 123, 124];
 const NORMAL: u8 = 100;
 const ACCENT: u8 = 127;
 const GHOST: u8 = 1;
+
+const VOCALS: &str = "PART VOCALS";
 
 const LYRIC: u8 = 0x05;
 const TEXT: u8 = 0x01;
@@ -67,6 +71,80 @@ pub fn write(band: &Band) -> Vec<u8> {
         file.extend(track);
     }
     file
+}
+
+/// The beat and the singing in a file we wrote.
+pub fn read_vocals(bytes: &[u8]) -> Result<(Timing, Vocals)> {
+    let file = Smf::parse(bytes).context("reading the notes")?;
+    let Timebase::Metrical(resolution) = file.header.timing else { bail!("the notes have no beat") };
+    let mut timing = Timing { resolution: resolution.as_int() as u32, ..Default::default() };
+    let mut vocals = Vocals::default();
+    for track in &file.tracks {
+        let ours = track.iter().any(|e| e.kind == TrackEventKind::Meta(MetaMessage::TrackName(VOCALS.as_bytes())));
+        let mut now = 0;
+        let mut down: BTreeMap<u8, u32> = BTreeMap::new();
+        let mut lyrics: BTreeMap<u32, String> = BTreeMap::new();
+        for event in track {
+            now += event.delta.as_int();
+            match event.kind {
+                TrackEventKind::Meta(MetaMessage::Tempo(micros)) => {
+                    let bpm = (60_000_000_000 / micros.as_int().max(1) as u64) as u32;
+                    timing.tempos.push((now, bpm));
+                }
+                TrackEventKind::Meta(MetaMessage::TimeSignature(top, bottom, ..)) => {
+                    timing.signatures.push((now, top as u32, bottom as u32));
+                }
+                TrackEventKind::Meta(MetaMessage::Lyric(text)) if ours => {
+                    lyrics.insert(now, String::from_utf8_lossy(text).into_owned());
+                }
+                TrackEventKind::Midi { message, .. } if ours => match message {
+                    MidiMessage::NoteOn { key, vel } if vel > 0 => drop(down.insert(key.as_int(), now)),
+                    MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
+                        let Some(start) = down.remove(&key.as_int()) else { continue };
+                        let when = (start, now - start);
+                        match key.as_int() {
+                            PHRASE => vocals.phrases.push(when),
+                            STAR_POWER => vocals.star_power.push(when),
+                            key @ 36..=84 => {
+                                let lyric = lyrics.get(&start).cloned().unwrap_or_default();
+                                let pitch = (!lyric.ends_with(['#', '^'])).then_some(key);
+                                vocals.notes.push(Sung { tick: start, length: when.1, pitch, lyric });
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    ensure!(!timing.tempos.is_empty(), "the notes have no tempo");
+    Ok((timing, vocals))
+}
+
+/// The same file with other singing. Every other part stays exactly as it is.
+pub fn with_vocals(bytes: &[u8], vocals: &Vocals) -> Result<Vec<u8>> {
+    let name = [&[0][..], &meta(0x03, VOCALS.as_bytes())].concat();
+    let (mut at, mut found) = (0, false);
+    let mut new = Vec::new();
+    while at < bytes.len() {
+        let size = bytes.get(at + 4..at + 8).and_then(|s| s.try_into().ok()).map(u32::from_be_bytes);
+        let end = at + 8 + size.context("the notes are damaged")? as usize;
+        let part = bytes.get(at..end).context("the notes are damaged")?;
+        if part[8..].starts_with(&name) {
+            let track = vocals_track(vocals);
+            new.extend(b"MTrk");
+            new.extend((track.len() as u32).to_be_bytes());
+            new.extend(track);
+            found = true;
+        } else {
+            new.extend(part);
+        }
+        at = end;
+    }
+    ensure!(found, "nobody sings in this song");
+    Ok(new)
 }
 
 /// A track being put together, in any order.
@@ -283,7 +361,7 @@ fn singable(pitch: u8) -> u8 {
 }
 
 fn vocals_track(vocals: &Vocals) -> Vec<u8> {
-    let mut out = Out::new("PART VOCALS");
+    let mut out = Out::new(VOCALS);
     let mut last = 60;
     let starts: BTreeSet<u32> = vocals
         .phrases
@@ -314,7 +392,6 @@ fn vocals_track(vocals: &Vocals) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use midly::{MetaMessage, MidiMessage, Smf, TrackEventKind};
 
     fn band() -> Band {
         let timing = Timing { resolution: 192, tempos: vec![(0, 120_000)], signatures: vec![(0, 4, 2)] };
@@ -424,5 +501,26 @@ mod tests {
         assert!(notes.contains(&(0, PHRASE, NORMAL, 136)) && notes.contains(&(48, 78, NORMAL, 40)));
         assert!(notes.contains(&(96, 78, NORMAL, 40)));
         assert_eq!(texts, [(48, "Hey".to_string()), (96, "you#".to_string())]);
+    }
+
+    #[test]
+    fn singing_can_be_read_and_replaced() {
+        let sung = |tick, pitch, lyric: &str| Sung { tick, length: 40, pitch, lyric: lyric.into() };
+        let mut band = band();
+        band.sections.push((0, "Verse".into()));
+        let old = Vocals { notes: vec![sung(0, Some(60), "Old")], phrases: vec![(0, 40)], star_power: vec![(0, 40)] };
+        band.vocals = Some(old.clone());
+        let before = write(&band);
+        let (timing, vocals) = read_vocals(&before).unwrap();
+        assert_eq!((&timing, &vocals.notes, &vocals.phrases), (&band.timing, &old.notes, &old.phrases));
+        assert_eq!(vocals.star_power, old.star_power);
+
+        let new = Vocals { notes: vec![sung(48, None, "new#")], phrases: vec![(48, 40)], star_power: vec![] };
+        let after = with_vocals(&before, &new).unwrap();
+        assert_eq!(read_vocals(&after).unwrap().1.notes, new.notes);
+        band.vocals = Some(new);
+        assert_eq!(after, write(&band));
+        band.vocals = None;
+        assert!(with_vocals(&write(&band), &old).is_err());
     }
 }

@@ -23,7 +23,7 @@ impl Stop {
         self.0.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn check(&self) -> Result<()> {
+    pub fn check(&self) -> Result<()> {
         ensure!(!self.is_stopped(), "stopped");
         Ok(())
     }

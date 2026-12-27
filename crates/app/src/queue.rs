@@ -7,7 +7,7 @@ use chartmaker::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use stepmaker::{Downloader, TRIES, Tags, Track, back_up, folder_name, is_audio, may_pass, pause_after};
 use tempfile::TempDir;
@@ -91,6 +91,9 @@ impl Entry {
     }
 }
 
+/// Held by whoever uses the engine. Two at a time don't fit on a graphics card.
+pub static ENGINE: Mutex<()> = Mutex::new(());
+
 /// Does the actual work. Tests bring their own.
 type Maker =
     dyn Fn(&Source, &Path, &Settings, &Stop, &mut dyn FnMut(Progress)) -> Result<chartmaker::Made> + Send + Sync;
@@ -103,6 +106,8 @@ fn with_engine(
     tell: &mut dyn FnMut(Progress),
 ) -> Result<chartmaker::Made> {
     let engine = Engine::find(&Engine::home()?, &settings.parts).context("the engine isn't installed")?;
+    let _alone = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+    stop.check()?;
     make_song(&engine, source, folder, settings, stop, tell)
 }
 
@@ -634,6 +639,7 @@ fn describe(progress: &Progress, parts: &[Part]) -> (String, f32) {
             let here = part.difficulties().iter().position(|d| d == difficulty).unwrap_or(0);
             (format!("writing the {}", part.name()), (1.0 + before + here as f32) / all)
         }
+        Progress::Wording => ("finding the words".into(), 0.96),
         Progress::Writing => ("putting it together".into(), 0.98),
         _ => ("listening".into(), 0.0),
     }

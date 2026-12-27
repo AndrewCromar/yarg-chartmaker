@@ -27,6 +27,14 @@ impl Timing {
         }
         seconds + span(tick - at, bpm)
     }
+
+    /// The tick closest to a moment.
+    pub fn tick(&self, seconds: f64) -> u32 {
+        let start = self.tempos.iter().rev().find(|t| self.seconds(t.0) <= seconds);
+        let (tick, bpm) = start.copied().unwrap_or((0, self.tempos.first().map_or(120_000, |t| t.1)));
+        let beats = (seconds - self.seconds(tick)).max(0.0) * bpm as f64 / 60_000.0;
+        tick + (beats * self.resolution as f64).round() as u32
+    }
 }
 
 /// One difficulty of an instrument.
@@ -197,6 +205,7 @@ mod tests {
         assert_eq!(chart.sections, [(192, "Verse 1".to_string())]);
         assert_eq!(chart.timing.seconds(384), 1.0);
         assert_eq!(chart.timing.seconds(576), 2.0);
+        assert_eq!([0, 200, 384, 700].map(|t| chart.timing.tick(chart.timing.seconds(t))), [0, 200, 384, 700]);
     }
 
     #[test]

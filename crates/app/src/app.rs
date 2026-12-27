@@ -2,16 +2,18 @@
 
 use crate::news::News;
 use crate::queue::{Entry, Install, Queue, Setup, State, backups};
+use crate::words::{self, Fixer, WordsWindow};
 use chartmaker::{Difficulty, Existing, Part, Settings, game, songs_in};
 use eframe::egui::{self, Align, Button, Color32, Layout, RichText, TextEdit, TextureHandle, vec2};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use stepmaker::{EXTENSIONS, TRIES, is_link};
 
-const GREEN: Color32 = Color32::from_rgb(110, 200, 120);
-const AMBER: Color32 = Color32::from_rgb(235, 180, 80);
-const RED: Color32 = Color32::from_rgb(240, 110, 110);
+pub const GREEN: Color32 = Color32::from_rgb(110, 200, 120);
+pub const AMBER: Color32 = Color32::from_rgb(235, 180, 80);
+pub const RED: Color32 = Color32::from_rgb(240, 110, 110);
 
 /// What a file dialog came back with.
 enum Picked {
@@ -70,6 +72,9 @@ pub struct App {
     known: Option<(bool, Instant, PathBuf)>,
     /// The question about updating a mix, while it's open.
     update: Option<Update>,
+    /// The window about lyrics, while it's open.
+    words: Option<WordsWindow>,
+    fixer: Arc<Fixer>,
     news: News,
 }
 
@@ -105,6 +110,8 @@ impl App {
             }),
             known: None,
             update: None,
+            words: None,
+            fixer: Arc::new(words::with_engine),
             news: News::check(&cc.egui_ctx),
         }
     }
@@ -385,6 +392,7 @@ impl App {
                         self.pick_files(ui.ctx());
                     }
                 });
+                self.lyrics_button(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let entries = &self.queue.entries;
                     let busy = entries.iter().filter(|e| e.busy()).count();
@@ -530,6 +538,7 @@ impl App {
             if ui.add_enabled(pack.is_some(), update).on_hover_text("Make this mix's songs again").clicked() {
                 self.update = pack.as_deref().map(Update::new);
             }
+            self.lyrics_button(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let text = match to_make {
                     0 => "Make songs".to_string(),
@@ -554,6 +563,16 @@ impl App {
                 }
             });
         });
+    }
+
+    fn lyrics_button(&mut self, ui: &mut egui::Ui) {
+        let pack = self.pack().filter(|p| p.is_dir() && self.queue.setup == Setup::Ready);
+        let button = ui.add_enabled(pack.is_some(), Button::new("Fix lyrics…"));
+        if button.on_hover_text("Put the words right in songs you already have").clicked()
+            && let Some(pack) = pack
+        {
+            self.words = Some(WordsWindow::new(ui.ctx(), &pack, self.fixer.clone()));
+        }
     }
 
     /// Ask before making a whole mix again.
@@ -706,7 +725,7 @@ impl App {
 }
 
 /// A line in the song list: title, then artist, with the status on the right.
-fn song_row(
+pub fn song_row(
     ui: &mut egui::Ui,
     selected: bool,
     title: &str,
@@ -879,6 +898,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.take_news(&ui.ctx().clone());
         let busy = self.queue.entries.iter().any(Entry::busy) || matches!(self.queue.setup, Setup::Running(_));
+        let busy = busy || self.words.as_ref().is_some_and(WordsWindow::busy);
         self.news.show(ui, busy, chartmaker::update::installed());
         self.setup_bar(ui);
         if self.advanced {
@@ -886,6 +906,9 @@ impl eframe::App for App {
             self.update_dialog(&ui.ctx().clone());
         } else {
             self.simple(ui);
+        }
+        if self.words.as_mut().is_some_and(|w| w.show(ui.ctx())) {
+            self.words = None;
         }
         if ui.input(|i| !i.raw.hovered_files.is_empty()) {
             let area = ui.ctx().content_rect();
@@ -1157,6 +1180,55 @@ mod tests {
         shot(&mut harness, "link-done");
         assert!(dir.join("Songs/Web/Band - Song 1/notes.mid").exists());
         assert!(dir.join("Songs/Web/Band - Song 3/notes.mid").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn words_can_be_put_right() {
+        use chartmaker::{Line, Lyrics, Words};
+        let dir = scratch("words");
+        let pack = dir.join("Songs/Sung");
+        std::fs::create_dir_all(&pack).unwrap();
+        let mut harness = window(&pack);
+        let line = |text: &str, sure| Line { text: text.into(), sure };
+        // Finds the words of one song, but not of the other.
+        harness.state_mut().fixer = Arc::new(move |folder, given, _| {
+            anyhow::ensure!(!folder.ends_with("Some Band - Two"), "its lyrics can't be found");
+            Ok(match given {
+                Some(text) => Lyrics { whose: Words::Given, lines: text.lines().map(|l| line(l, true)).collect() },
+                None => Lyrics {
+                    whose: Words::Real,
+                    lines: vec![line("The first line", true), line("Mumble mumble", false)],
+                },
+            })
+        });
+        for name in ["One", "Two"] {
+            chartmaker::write_test_song(&pack.join(format!("Some Band - {name}"))).unwrap();
+        }
+        harness.get_by_label("Fix lyrics…").click();
+        harness.run_steps(3);
+        let start = Instant::now();
+        while harness.query_by_label("Fix 2 songs").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the songs weren't found");
+            std::thread::sleep(Duration::from_millis(20));
+            harness.step();
+        }
+        shot(&mut harness, "words-before");
+        harness.get_by_label("Fix 2 songs").click();
+        harness.run_steps(2);
+        wait(&mut harness, |app| app.words.as_ref().is_some_and(|w| !w.busy()));
+        shot(&mut harness, "words-fixed");
+        harness.get_by_label("Done. Restart YARG to see the new words");
+        harness.get_by_label("Some Band - One").click();
+        harness.run_steps(3);
+        shot(&mut harness, "words-edit");
+        harness.get_by_label("It's all right").click();
+        harness.run_steps(2);
+        wait(&mut harness, |app| app.words.as_ref().is_some_and(|w| !w.busy()));
+        shot(&mut harness, "words-given");
+        harness.get_by_label("Close").click();
+        harness.run_steps(3);
+        assert!(harness.state().words.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

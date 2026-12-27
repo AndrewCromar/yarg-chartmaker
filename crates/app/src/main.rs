@@ -3,6 +3,7 @@
 mod app;
 mod news;
 mod queue;
+mod words;
 
 fn main() -> eframe::Result {
     chartmaker::stand_in();
