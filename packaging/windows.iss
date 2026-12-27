@@ -36,7 +36,7 @@ Type: files; Name: "{autodesktop}\Bandmaker.lnk"
 Source: "dist\yarg-chartmaker-windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\Chartmaker"; Filename: "{app}\yarg-chartmaker.exe"
+Name: "{autoprograms}\Chartmaker"; Filename: "{app}\yarg-chartmaker.exe"; AppUserModelID: "AndrewCromar.Chartmaker"
 Name: "{autodesktop}\Chartmaker"; Filename: "{app}\yarg-chartmaker.exe"; Tasks: desktopicon
 
 [UninstallDelete]

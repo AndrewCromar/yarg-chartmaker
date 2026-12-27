@@ -10,7 +10,7 @@ repository = "https://github.com/AndrewCromar/yarg-chartmaker"
 
 [workspace.dependencies]
 anyhow = "1"
-stepmaker = { git = "https://github.com/AndrewCromar/stepmania-stepmaker", tag = "v2.0.0" }
+stepmaker = { git = "https://github.com/AndrewCromar/stepmania-stepmaker", branch = "next" }
 tempfile = "3"
 
 [profile.release]
