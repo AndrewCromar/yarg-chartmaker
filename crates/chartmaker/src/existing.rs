@@ -13,6 +13,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The first version that makes the same notes as this one. Raise it when songs come out different,
 /// because anything from before counts as old.
 const SAME_SINCE: &str = "1.1.0-alpha.2";
+/// The first version whose songs are the same as this one's except for the words, so with
+/// new words they're up to date.
+const SAME_BUT_WORDS: &str = "1.0.1";
 /// Notes we leave in each song folder.
 const MARKER: &str = "chartmaker.json";
 /// The same, from when this was called Bandmaker.
@@ -42,8 +45,12 @@ impl Existing {
 
 /// Would this version make the same as that one?
 fn is_same(version: &str) -> bool {
+    version == VERSION || is_since(version, SAME_SINCE)
+}
+
+fn is_since(version: &str, first: &str) -> bool {
     let read = |v| semver::Version::parse(v).ok();
-    version == VERSION || read(version).is_some_and(|v| Some(v) >= read(SAME_SINCE))
+    read(version).is_some_and(|v| Some(v) >= read(first))
 }
 
 /// Look at a song folder. `None` if there's no finished song in it.
@@ -97,6 +104,9 @@ pub(crate) const WORDS: [(Words, &str); 3] = [(Words::Heard, "heard"), (Words::R
 
 /// Add to a song's notes whose words it has and what they are, and that its notes changed.
 pub(crate) fn mark_words(marker: &mut Value, notes: &[u8], words: Words, lines: &[Line]) {
+    if marker["version"].as_str().is_some_and(|v| is_since(v, SAME_BUT_WORDS)) {
+        marker["version"] = VERSION.into();
+    }
     marker["notes"] = fingerprint(notes).into();
     marker["words"] = WORDS.iter().find(|w| w.0 == words).unwrap().1.into();
     marker["unsure"] = lines.iter().enumerate().filter(|l| !l.1.sure).map(|l| l.0).collect();
@@ -209,6 +219,12 @@ mod tests {
     fn only_old_when_it_would_come_out_different() {
         assert!([VERSION, "1.1.0-alpha.2", "1.2.0-alpha.1"].into_iter().all(is_same));
         assert!(!["1.1.0-alpha.1", "1.0.1", "?"].into_iter().any(is_same));
+        // New words are all that a song from 1.0.1 needs.
+        for (version, same) in [("1.0.1", true), ("1.0.0", false)] {
+            let mut marker = json!({ "version": version });
+            mark_words(&mut marker, b"notes", Words::Real, &[]);
+            assert_eq!(marker["version"].as_str().is_some_and(is_same), same);
+        }
     }
 
     #[test]
