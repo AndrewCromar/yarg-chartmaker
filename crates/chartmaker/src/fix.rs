@@ -108,6 +108,13 @@ pub fn fix_lyrics(
         }
     }
     .context(if given.is_some() { "there are no words in that" } else { "its lyrics can't be found" })?;
+    // Looking again sometimes finds something worse. Then the words it has are as good as it gets.
+    let old = Lyrics::of(folder).filter(|old| given.is_none() && is_better(old, &lines));
+    if let Some(old) = old {
+        mark_words(&mut marker, &before, old.whose, &old.lines);
+        save_marker(folder, &marker)?;
+        return Ok(old);
+    }
     let notes = midi::with_vocals(&before, &vocals)?;
 
     tell(Progress::Writing);
@@ -125,6 +132,12 @@ pub fn fix_lyrics(
     }
     game::look_again(folder);
     Ok(Lyrics { whose, lines })
+}
+
+/// Are the real words that a song has already better than these?
+fn is_better(old: &Lyrics, new: &[Line]) -> bool {
+    let unsure = |lines: &[Line]| lines.iter().filter(|l| !l.sure).count();
+    old.whose == Words::Real && unsure(&old.lines) < unsure(new)
 }
 
 /// Put a copy of a song's first notes with the backups.
@@ -165,4 +178,20 @@ pub fn write_test_drums(folder: &Path, tags: &Tags, settings: &crate::Settings, 
     fs::write(folder.join("song.ini"), crate::song::song_ini(tags, sound.seconds(), 0.0, settings.nudge_ms, true))?;
     sound.write_ogg(&folder.join("song.ogg"))?;
     crate::existing::mark(folder, &notes, settings, tags.link.as_deref(), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_again_never_makes_words_worse() {
+        let lines = |sure: &[bool]| sure.iter().map(|s| Line { text: "la".into(), sure: *s }).collect::<Vec<_>>();
+        let old = |whose| Lyrics { whose, lines: lines(&[true, false]) };
+        assert!(is_better(&old(Words::Real), &lines(&[false, false])));
+        assert!(!is_better(&old(Words::Real), &lines(&[false, true])));
+        assert!(!is_better(&old(Words::Real), &lines(&[true, true])));
+        // What the engine heard isn't the real words, however sure it was.
+        assert!(!is_better(&old(Words::Heard), &lines(&[false, false])));
+    }
 }
