@@ -1,6 +1,6 @@
 //! What's particular to this app: making band charts with the engine, their words, and YARG.
 
-use crate::look::{GREEN, RED, field, green, on_the_right, popup};
+use crate::look::{RED, field, green, on_the_right, popup, progress};
 use crate::words::{self, Fixer, WordsWindow};
 use anyhow::{Context, Result};
 use chartmaker::{Engine, Progress, Shelved, existing_song, game, make_song};
@@ -303,13 +303,9 @@ impl Extra {
             let text = format!("Engine: {} of {} MB", done / 1_000_000, total / 1_000_000);
             (done as f32 / total.max(1) as f32, text)
         });
-        ui.add(egui::ProgressBar::new(part).desired_width(210.0).desired_height(8.0).fill(GREEN.gamma_multiply(0.8)));
-        ui.label(text);
-        ui.push_id("engine", |ui| {
-            if ui.button("Stop").clicked() {
-                self.stop.stop();
-            }
-        });
+        if ui.push_id("engine", |ui| progress(ui, part, &text)).inner {
+            self.stop.stop();
+        }
     }
 
     pub fn song(&mut self, ui: &mut egui::Ui, song: &Shelved) {
