@@ -7,6 +7,7 @@ Each feature has an issue, which says how far it is. This file is the overview a
 | A window that's just a link box and a progress bar | #1 | in v1.1.0-alpha.3, to be tried by hand |
 | Say when a long list is finished | #2 | in v1.1.0-alpha.3, to be tried by hand |
 | Choose which versions to update to | #3 | in v1.1.0-alpha.3, to be tried by hand |
+| Share songs as one file, without the music | #4 | in v1.1.0-alpha.4, to be tried by hand |
 
 Work happens on the `next` branch. Test versions (`-alpha`) are released from there. A finished version
 is only released once it has been tried by hand.
@@ -37,6 +38,18 @@ isn't needed for anything. If the system can't show it, nothing happens.
 The check when the app opens stays. In the advanced window there's also a list of releases, a button to
 look again, and an option for test versions, which starts out on for people who already use one.
 Older versions are in the list too, to go back when a test version turns out bad.
+
+## Sharing
+
+- A pack is one file, for one song or a whole mix. It's readable text.
+- Music and pictures are never in it. Lyrics aren't either: the pack says which word of which text
+  goes on which note, and the text is looked up again.
+- To find a song in somebody's files, a pack describes which pitches get louder at every moment. That
+  can't be played. It also finds the place where a song was shortened, so that isn't stored.
+- The music is moved to fit the notes, never the other way round.
+- Added songs count as somebody's own work, so updating a mix leaves them alone.
+- Next: installing from a repo of packs, by name or from a list in the app. After that, a new look for
+  the windows.
 
 ## Ideas, not planned
 

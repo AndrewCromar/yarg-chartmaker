@@ -250,7 +250,7 @@ pub fn lines_of(vocals: &Vocals) -> Vec<String> {
 }
 
 /// Without the signs that mean something else to the game.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() && !"+#^*%/$§_=<>|\\~`\"[]{}♪".contains(*c)).collect()
 }
 

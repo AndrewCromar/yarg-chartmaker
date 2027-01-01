@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "chartmaker"
-version = "1.1.0-alpha.3"
+version = "1.1.0-alpha.4"
 dependencies = [
  "anyhow",
  "midly",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "chartmaker-app"
-version = "1.1.0-alpha.3"
+version = "1.1.0-alpha.4"
 dependencies = [
  "anyhow",
  "chartmaker",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "chartmaker-cli"
-version = "1.1.0-alpha.3"
+version = "1.1.0-alpha.4"
 dependencies = [
  "anyhow",
  "chartmaker",
@@ -3371,8 +3371,8 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stepmaker"
-version = "2.1.0-alpha.1"
-source = "git+https://github.com/AndrewCromar/stepmania-stepmaker?rev=35833d545a3e6b08a41ca25f69f3ac011ddbcea9#35833d545a3e6b08a41ca25f69f3ac011ddbcea9"
+version = "2.1.0-alpha.2"
+source = "git+https://github.com/AndrewCromar/stepmania-stepmaker?rev=4e55df2a91f16f9538371e2002bddad16d6c5cde#4e55df2a91f16f9538371e2002bddad16d6c5cde"
 dependencies = [
  "anyhow",
  "image",

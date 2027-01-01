@@ -152,3 +152,17 @@ pub fn write_test_song(folder: &Path) -> Result<()> {
     fs::write(folder.join("song.ini"), "[song]\nname = Test\n")?;
     crate::existing::mark(folder, &notes, &Default::default(), None, None)
 }
+
+/// The same with drums instead, and this sound.
+#[doc(hidden)]
+pub fn write_test_drums(folder: &Path, title: &str, sound: &Audio) -> Result<()> {
+    let timing = Timing { resolution: 480, tempos: vec![(0, 120_000)], signatures: vec![(0, 4, 4)] };
+    let track = crate::chart::Track { notes: vec![(0, 0, 0), (480, 1, 0)], ..Default::default() };
+    let parts = vec![(crate::Part::Drums, crate::Difficulty::Expert, track)];
+    let notes = midi::write(&midi::Band { timing, parts, ..Default::default() });
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join("notes.mid"), &notes)?;
+    fs::write(folder.join("song.ini"), format!("[song]\nname = {title}\nartist = Some Band\n"))?;
+    sound.write_ogg(&folder.join("song.ogg"))?;
+    crate::existing::mark(folder, &notes, &Default::default(), None, None)
+}

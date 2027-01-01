@@ -147,6 +147,53 @@ pub fn with_vocals(bytes: &[u8], vocals: &Vocals) -> Result<Vec<u8>> {
     Ok(new)
 }
 
+/// Who has something to play in a file.
+pub fn parts(bytes: &[u8]) -> Result<Vec<Part>> {
+    let file = Smf::parse(bytes).context("reading the notes")?;
+    let has = |name: &str| {
+        let named = |t: &&midly::Track| {
+            t.iter().any(|e| e.kind == TrackEventKind::Meta(MetaMessage::TrackName(name.as_bytes())))
+        };
+        let plays = |t: &midly::Track| {
+            t.iter().any(|e| matches!(e.kind, TrackEventKind::Midi { message: MidiMessage::NoteOn { .. }, .. }))
+        };
+        file.tracks.iter().filter(named).any(plays)
+    };
+    let names = ["PART DRUMS", "PART GUITAR", "PART BASS", VOCALS];
+    Ok(Part::ALL.into_iter().zip(names).filter(|(_, name)| has(name)).map(|(part, _)| part).collect())
+}
+
+/// The same file without anything to read, except for signs that say how a note
+/// is sung and marks for the game, like `[section Chorus]`.
+pub fn without_words(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut file = Smf::parse(bytes).context("reading the notes")?;
+    for track in &mut file.tracks {
+        let mut waiting = 0;
+        track.retain_mut(|event| {
+            let keep = match event.kind {
+                TrackEventKind::Meta(MetaMessage::Lyric(text)) => {
+                    !text.iter().any(|b| b.is_ascii_alphanumeric() || *b >= 128)
+                }
+                TrackEventKind::Meta(MetaMessage::Text(text)) => text.starts_with(b"["),
+                TrackEventKind::Meta(
+                    MetaMessage::Copyright(_)
+                    | MetaMessage::Marker(_)
+                    | MetaMessage::CuePoint(_)
+                    | MetaMessage::InstrumentName(_),
+                ) => false,
+                _ => true,
+            };
+            let delta = event.delta.as_int() + waiting;
+            waiting = if keep { 0 } else { delta };
+            event.delta = delta.into();
+            keep
+        });
+    }
+    let mut new = Vec::new();
+    file.write_std(&mut new).context("writing the notes")?;
+    Ok(new)
+}
+
 /// A track being put together, in any order.
 struct Out {
     name: &'static str,

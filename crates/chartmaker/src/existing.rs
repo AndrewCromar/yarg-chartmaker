@@ -23,6 +23,8 @@ pub enum Existing {
     Older,
     /// We made it, but its notes were edited afterwards.
     Edited,
+    /// It came in a pack, with somebody's own notes.
+    Shared,
     /// Somebody else made its notes.
     NotOurs,
 }
@@ -47,6 +49,8 @@ pub fn existing_song(folder: &Path) -> Option<Existing> {
     let same = |notes: &[u8]| marker["notes"].as_str().is_none_or(|f| f == fingerprint(notes));
     Some(if chart || !notes.is_ok_and(|n| same(&n)) {
         Existing::Edited
+    } else if marker["shared"] == true {
+        Existing::Shared
     } else if marker["version"] == VERSION {
         Existing::Current
     } else {
@@ -79,7 +83,7 @@ pub enum Words {
     Given,
 }
 
-const WORDS: [(Words, &str); 3] = [(Words::Heard, "heard"), (Words::Real, "real"), (Words::Given, "given")];
+pub(crate) const WORDS: [(Words, &str); 3] = [(Words::Heard, "heard"), (Words::Real, "real"), (Words::Given, "given")];
 
 /// Add to a song's notes whose words it has and what they are, and that its notes changed.
 pub(crate) fn mark_words(marker: &mut Value, notes: &[u8], words: Words, lines: &[Line]) {

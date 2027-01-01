@@ -63,7 +63,7 @@ impl Source {
         Ok((Source { audio: vec![audio], tags }, Settings::default()))
     }
 
-    fn listen(&self) -> Result<Audio> {
+    pub(crate) fn listen(&self) -> Result<Audio> {
         let mut all: Option<Audio> = None;
         for file in &self.audio {
             let audio = Audio::open(file)?.resampled(RATE);
@@ -82,7 +82,7 @@ impl Source {
     }
 }
 
-const UNKNOWN: &str = "Unknown artist";
+pub(crate) const UNKNOWN: &str = "Unknown artist";
 
 fn picture(folder: &Path, name: &str) -> Option<(Vec<u8>, &'static str)> {
     ["jpg", "png"].iter().find_map(|kind| Some((fs::read(folder.join(name).with_extension(kind)).ok()?, *kind)))
@@ -244,7 +244,7 @@ fn write_audio(audio: &Audio, parts: &[Part], stem: impl Fn(Part) -> PathBuf, fo
     rest.write_ogg(&folder.join("song.ogg"))
 }
 
-fn song_ini(tags: &Tags, seconds: f64, preview: f64, nudge_ms: f64, drums: bool) -> String {
+pub(crate) fn song_ini(tags: &Tags, seconds: f64, preview: f64, nudge_ms: f64, drums: bool) -> String {
     let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let artist = if tags.artist.is_empty() { UNKNOWN } else { &tags.artist };
     let mut ini = String::from("[song]\n");
@@ -270,7 +270,7 @@ fn song_ini(tags: &Tags, seconds: f64, preview: f64, nudge_ms: f64, drums: bool)
 }
 
 /// A temporary folder is private, which a song needn't be.
-fn open_to_others(_folder: &Path) {
+pub(crate) fn open_to_others(_folder: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

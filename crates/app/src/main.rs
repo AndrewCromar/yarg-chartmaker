@@ -5,6 +5,7 @@ mod easy;
 mod news;
 mod notify;
 mod queue;
+mod share;
 mod words;
 
 fn main() -> eframe::Result {

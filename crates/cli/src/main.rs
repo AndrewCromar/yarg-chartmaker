@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, bail};
+use chartmaker::pack::{EXTENSION, Found, Music, Pack, Song};
 use chartmaker::{
     Engine, Lyrics, Part, Progress, Settings, Source, Stop, Words, existing_song, fix_lyrics, make_song, songs_in,
 };
 use clap::{Parser, Subcommand};
+use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -46,6 +48,26 @@ enum Do {
         #[arg(long)]
         words: Option<PathBuf>,
     },
+    /// Save finished songs as one file to share, without their music or words.
+    Share {
+        /// Songs, or folders of songs.
+        #[arg(required = true)]
+        folders: Vec<PathBuf>,
+        /// The pack to write.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Add the songs from packs, with your own music.
+    Add {
+        #[arg(required = true)]
+        packs: Vec<PathBuf>,
+        /// Your YARG songs folder. Every pack gets its own folder in there.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Files or folders with your music. Without this, songs are downloaded from their links.
+        #[arg(long)]
+        music: Vec<PathBuf>,
+    },
     /// List the songs in a folder, and who made them.
     List { folder: PathBuf },
 }
@@ -67,6 +89,8 @@ fn main() -> Result<()> {
             make(&songs, &std::path::absolute(output)?, &Settings { parts, nudge_ms: 0.0 }, replace)
         }
         Do::Lyrics { folders, words } => fix(&folders, words.as_deref()),
+        Do::Share { folders, output } => share(&folders, &output),
+        Do::Add { packs, output, music } => add(&packs, &std::path::absolute(output)?, &music),
         Do::List { folder } => {
             for (song, kind) in songs_in(&folder) {
                 println!("{} ({kind:?})", song.file_name().unwrap_or_default().to_string_lossy());
@@ -94,6 +118,95 @@ fn make(songs: &[String], output: &Path, settings: &Settings, replace: bool) -> 
             Err(why) => {
                 say(&format!("{song}: {why:#}"));
                 failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} didn't work");
+    }
+    Ok(())
+}
+
+/// Save finished songs as one file.
+fn share(folders: &[PathBuf], file: &Path) -> Result<()> {
+    let mut songs = Vec::new();
+    for folder in folders {
+        let folder = std::path::absolute(folder)?;
+        match existing_song(&folder) {
+            Some(_) => songs.push(folder),
+            None => songs.extend(songs_in(&folder).into_iter().map(|s| s.0)),
+        }
+    }
+    // One mix keeps its name.
+    let mixes: BTreeSet<_> = songs.iter().filter_map(|s| s.parent()?.file_name()).collect();
+    let mix = mixes.first().filter(|_| mixes.len() == 1).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut pack = Pack { mix, songs: Vec::new() };
+    let mut failed = 0;
+    for folder in &songs {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        line(&name);
+        match Song::of(folder) {
+            Ok(song) => {
+                say(&format!(
+                    "{name}{}",
+                    if song.lacks_words() { "\n  its lyrics can't be looked up again" } else { "" }
+                ));
+                pack.songs.push(song);
+            }
+            Err(why) => {
+                say(&format!("{name}\n  left out: {why:#}"));
+                failed += 1;
+            }
+        }
+    }
+    if pack.songs.is_empty() {
+        bail!("there are no songs to share here");
+    }
+    let file = file.with_extension(EXTENSION);
+    pack.save(&file)?;
+    say(&format!("{} songs in {}", pack.songs.len(), file.display()));
+    if failed > 0 {
+        bail!("{failed} were left out");
+    }
+    Ok(())
+}
+
+/// Add packs to the songs folder.
+fn add(packs: &[PathBuf], songs: &Path, music: &[PathBuf]) -> Result<()> {
+    let packs = packs.iter().map(|p| Pack::open(p)).collect::<Result<Vec<_>>>()?;
+    let own = Music::new(music);
+    let downloader = Downloader::new();
+    let downloader = if !music.is_empty() || downloader.is_installed() { downloader } else { Downloader::install()? };
+    let downloads = tempfile::tempdir()?;
+    let mut failed = 0;
+    for pack in packs {
+        let mix = pack.folder(songs);
+        for song in &pack.songs {
+            let name = song.folder_name();
+            line(&name);
+            let result = song.add_from(&own, &mix).and_then(|found| {
+                let Some(link) = song.link.as_ref().filter(|_| music.is_empty() && found == Found::Nothing) else {
+                    return Ok(found);
+                };
+                let (file, tags) = downloader.fetch(link, downloads.path())?;
+                song.put_together(&file, &tags, &mix.join(&name)).map(|()| Found::Added)
+            });
+            let why = match result {
+                Ok(Found::Added) => None,
+                Ok(Found::There) => {
+                    say(&format!("{name}\n  already there, skipped"));
+                    continue;
+                }
+                Ok(Found::Nothing) => Some("its music wasn't found".to_string()),
+                Ok(Found::Different) => Some("your music is a different version, so the notes wouldn't fit".into()),
+                Err(why) => Some(format!("{why:#}")),
+            };
+            match why {
+                None => say(&name),
+                Some(why) => {
+                    say(&format!("{name}\n  failed: {why}"));
+                    failed += 1;
+                }
             }
         }
     }

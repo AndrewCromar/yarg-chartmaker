@@ -92,6 +92,8 @@ The download also has `chartmaker`, which does the same without a window:
 chartmaker setup
 chartmaker make ~/Music/road-trip/*.mp3 -o "YARG Songs/Road Trip"
 chartmaker lyrics "YARG Songs/Road Trip"
+chartmaker share "YARG Songs/Road Trip" -o road-trip.chartpack
+chartmaker add road-trip.chartpack -o "YARG Songs" --music ~/Music
 ```
 
 Run `chartmaker --help` for all the options.
@@ -105,8 +107,22 @@ Run `chartmaker --help` for all the options.
 
 ## Sharing songs
 
-Finished songs contain a copy of the music. Only share ones whose music you have
-permission to share. This repo ignores music and charts for that reason.
+**Share…** saves a mix, or some of its songs, as one small `.chartpack` file to send to people. It has the
+notes, but not the music, lyrics or pictures.
+
+To add one, drop it on the window. Then choose the folder with your music, or get the songs from their
+links. Nothing has to be made again, so it takes seconds.
+
+- It listens for the right recording, so file names don't have to match exactly.
+- If your file starts earlier or later, the music is moved to fit the notes. A different version, like
+  a live one, is turned down.
+- Lyrics are looked up again when somebody adds the song. Words you typed yourself that aren't in the
+  real lyrics come out empty.
+- Added songs have one music file, so an instrument doesn't go quiet when you miss.
+- Only use links to music you have permission to download.
+
+Finished song folders do contain a copy of the music. Only share those if you have permission to share
+the music. This repo ignores audio files and charts for that reason.
 
 ## Building
 
