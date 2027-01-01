@@ -72,10 +72,11 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Pack> {
         let size = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?.len();
         ensure!(size < LARGEST, "that file is too big to be a pack");
-        Pack::from_text(&fs::read(path)?)
+        Pack::read(&fs::read(path)?)
     }
 
-    fn from_text(text: &[u8]) -> Result<Pack> {
+    /// What's in such a file.
+    pub fn read(text: &[u8]) -> Result<Pack> {
         let all: Value = serde_json::from_slice(text).ok().context("that isn't a pack, or it's damaged")?;
         match all["app"].as_str() {
             Some(APP) => {}
@@ -529,12 +530,12 @@ mod tests {
 
     #[test]
     fn refuses_what_it_cannot_read() {
-        let why = |text: &str| Pack::from_text(text.as_bytes()).unwrap_err().to_string();
+        let why = |text: &str| Pack::read(text.as_bytes()).unwrap_err().to_string();
         assert!(why("x").contains("isn't a pack"));
         assert!(why(r#"{"app":"stepmania-stepmaker"}"#).contains("Stepmaker"));
         assert!(why(r#"{"app":"yarg-chartmaker","format":9}"#).contains("newer"));
         assert!(why(r#"{"app":"yarg-chartmaker","format":1,"songs":[]}"#).contains("no songs"));
-        assert!(Pack::from_text(br#"{"app":"yarg-chartmaker","format":1,"songs":[{"title":"A"}]}"#).is_err());
+        assert!(Pack::read(br#"{"app":"yarg-chartmaker","format":1,"songs":[{"title":"A"}]}"#).is_err());
         assert_eq!(Pack { mix: "../..".into(), songs: vec![] }.folder(Path::new("s")), Path::new("s/Unsorted"));
     }
 }

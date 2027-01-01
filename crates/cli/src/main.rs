@@ -48,12 +48,12 @@ enum Do {
         #[arg(long)]
         words: Option<PathBuf>,
     },
-    /// Save finished songs as one file to share, without their music or words.
+    /// Save finished songs to share, without their music or words.
     Share {
         /// Songs, or folders of songs.
         #[arg(required = true)]
         folders: Vec<PathBuf>,
-        /// The pack to write.
+        /// The folder that gets a file for each, or a file ending in .chartpack for all of them.
         #[arg(short, long)]
         output: PathBuf,
     },
@@ -127,7 +127,7 @@ fn make(songs: &[String], output: &Path, settings: &Settings, replace: bool) -> 
     Ok(())
 }
 
-/// Save finished songs as one file.
+/// Save finished songs to share.
 fn share(folders: &[PathBuf], file: &Path) -> Result<()> {
     let mut songs = Vec::new();
     for folder in folders {
@@ -162,11 +162,30 @@ fn share(folders: &[PathBuf], file: &Path) -> Result<()> {
     if pack.songs.is_empty() {
         bail!("there are no songs to share here");
     }
-    let file = file.with_extension(EXTENSION);
-    pack.save(&file)?;
     say(&format!("{} songs in {}", pack.songs.len(), file.display()));
+    if Pack::is_pack(file) {
+        pack.save(file)?
+    } else {
+        save_each(pack, file)?
+    }
     if failed > 0 {
         bail!("{failed} were left out");
+    }
+    Ok(())
+}
+
+/// Save songs in a folder, with a file for each.
+fn save_each(pack: Pack, folder: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder)?;
+    for song in pack.songs {
+        let name = song.folder_name();
+        let free = (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} ({n})") });
+        // Two songs can have the same name, but sharing again replaces what was there.
+        let mut free = free.map(|n| folder.join(format!("{n}.{EXTENSION}")));
+        let same =
+            |file: &PathBuf| Pack::open(file).map_or(!file.exists(), |p| p.songs.iter().all(|s| s.link == song.link));
+        let file = free.find(same).context("there's no free name")?;
+        Pack { mix: pack.mix.clone(), songs: vec![song] }.save(&file)?;
     }
     Ok(())
 }

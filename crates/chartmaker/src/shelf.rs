@@ -2,17 +2,22 @@
 
 use crate::existing::{Existing, field, marker, songs_in};
 use std::path::{Path, PathBuf};
-use stepmaker::Track;
+use stepmaker::{Tags, Track, folder_name, key, main_artist, same_page};
 
 /// The songs in a mix.
-pub struct Shelf(Vec<Song>);
+pub struct Shelf(Vec<Shelved>);
 
-struct Song {
-    folder: PathBuf,
-    existing: Existing,
-    link: Option<String>,
-    title: String,
-    artist: String,
+/// A finished song, and what it's recognised by.
+#[derive(Clone, Debug)]
+pub struct Shelved {
+    pub folder: PathBuf,
+    pub existing: Existing,
+    /// The page its music is from.
+    pub link: Option<String>,
+    pub title: String,
+    pub artist: String,
+    /// Where in a repository it's from, and which version of it this is.
+    pub origin: Option<(String, String)>,
 }
 
 impl Shelf {
@@ -21,10 +26,17 @@ impl Shelf {
             let ini = std::fs::read(folder.join("song.ini")).unwrap_or_default();
             let ini = String::from_utf8_lossy(&ini);
             let get = |key| field(&ini, key).unwrap_or_default();
-            let link = marker(&folder).and_then(|m| Some(same_page(m["link"].as_str()?)));
-            Song { existing, link, title: get("name"), artist: get("artist"), folder }
+            let marker = marker(&folder).unwrap_or_default();
+            let text = |key: &str| marker[key].as_str().map(String::from);
+            let link = text("link").map(|l| same_page(&l));
+            let origin = text("origin").zip(text("origin_version"));
+            Shelved { existing, link, origin, title: get("name"), artist: get("artist"), folder }
         };
         Shelf(songs_in(pack).into_iter().map(read).collect())
+    }
+
+    pub fn songs(&self) -> &[Shelved] {
+        &self.0
     }
 
     /// Find a song by its link, or else by its title and artist.
@@ -36,22 +48,26 @@ impl Shelf {
     }
 }
 
-/// YouTube has several addresses for the same video.
-fn same_page(url: &str) -> String {
-    let video =
-        url.split_once("youtube.com/watch?").and_then(|(_, rest)| rest.split('&').find(|p| p.starts_with("v=")));
-    video.or_else(|| url.split_once("youtu.be/").map(|(_, id)| id)).map_or(url, |id| id.trim_start_matches("v=")).into()
+impl Shelved {
+    /// The names it may have elsewhere, each as its [`key`].
+    pub fn keys(&self) -> Vec<String> {
+        let artist = if self.artist == "Unknown artist" { "" } else { &self.artist };
+        let tags = Tags { title: self.title.clone(), artist: artist.into(), ..Tags::default() };
+        let folder = self.folder.file_name().unwrap_or_default().to_string_lossy();
+        let first = main_artist(artist);
+        vec![key(&folder), key(&folder_name(&tags)), key(&format!("{first} - {}", self.title))]
+    }
 }
 
 /// Titles on video sites come in many shapes, often with the artist inside.
 /// Words like "live" or "acoustic" stay, since those are different recordings.
 fn same_song(title: &str, artist: &str, track: &Track) -> bool {
-    let (title, found, by) = (plain(title), plain(&track.title), plain(&track.artist));
+    let (title, found, by) = (key(title), key(&track.title), key(&track.artist));
     if title.is_empty() {
         return false;
     }
-    let first = artist.split(['&', ',', ';', '/']).next().unwrap_or_default();
-    [artist, first].iter().map(|a| plain(a)).any(|artist| {
+    let first = main_artist(artist);
+    [artist, first].iter().map(|a| key(a)).any(|artist| {
         if artist.is_empty() || artist == "unknownartist" {
             return found == title;
         }
@@ -60,39 +76,6 @@ fn same_song(title: &str, artist: &str, track: &Track) -> bool {
             || found == format!("{artist}{title}")
             || found == format!("{title}{artist}")
     })
-}
-
-/// Just the letters and digits that matter, in lower case.
-fn plain(text: &str) -> String {
-    const LABELS: [&str; 16] = [
-        "official",
-        "lyric",
-        "lyrics",
-        "music",
-        "video",
-        "audio",
-        "hd",
-        "hq",
-        "4k",
-        "visualizer",
-        "visualiser",
-        "album",
-        "version",
-        "remaster",
-        "remastered",
-        "explicit",
-    ];
-    let text = text.to_lowercase().replace(['\'', '’'], "").replace('&', " and ");
-    let mut words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    // Guests are credited in one place and not in another.
-    if let Some(guests) = words.iter().skip(1).position(|w| ["feat", "ft", "featuring"].contains(w)) {
-        words.truncate(guests + 1);
-    }
-    if words.len() > 1 && words[0] == "the" {
-        words.remove(0);
-    }
-    let kept: String = words.iter().filter(|w| !LABELS.contains(w)).copied().collect();
-    if kept.is_empty() { words.concat() } else { kept }
 }
 
 #[cfg(test)]

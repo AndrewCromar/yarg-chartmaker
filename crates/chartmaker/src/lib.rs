@@ -23,10 +23,10 @@ pub mod update;
 mod wording;
 
 pub use engine::{Engine, Progress};
-pub use existing::{Existing, Words, backup_folder, existing_song, songs_in};
+pub use existing::{Existing, Words, backup_folder, edit, existing_song, note_origin, songs_in};
 pub use fix::{Lyrics, fix_lyrics, write_test_drums, write_test_song};
 pub use programs::{Stop, carry_over};
-pub use shelf::Shelf;
+pub use shelf::{Shelf, Shelved};
 pub use song::{Made, Settings, Source, make_song};
 pub use sound::stand_in;
 pub use wording::Line;

@@ -3,10 +3,11 @@
 use crate::programs::{fingerprint, own_folder};
 use crate::wording::Line;
 use crate::{Part, Settings};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use stepmaker::Tags;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Notes we leave in each song folder.
@@ -106,6 +107,50 @@ pub(crate) fn save_marker(folder: &Path, marker: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Change what a finished song is called, and when its notes come. The notes stay as they are.
+pub fn edit(folder: &Path, tags: &Tags, nudge_ms: f64) -> Result<()> {
+    let file = folder.join("song.ini");
+    let ini = fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+    let mut ini = String::from_utf8_lossy(&ini).into_owned();
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let artist = if tags.artist.is_empty() { crate::song::UNKNOWN } else { &tags.artist };
+    let delay = if nudge_ms == 0.0 { String::new() } else { format!("{nudge_ms:.0}") };
+    for (key, value) in
+        [("name", &line(&tags.title)), ("artist", &line(artist)), ("genre", &line(&tags.genre)), ("delay", &delay)]
+    {
+        ini = with_field(&ini, key, value);
+    }
+    let new = file.with_extension("new");
+    fs::write(&new, ini)?;
+    fs::rename(&new, &file).with_context(|| format!("writing {}", file.display()))?;
+    if let Some(mut marker) = marker(folder) {
+        marker["nudge_ms"] = nudge_ms.into();
+        save_marker(folder, &marker)?;
+    }
+    crate::game::look_again(folder);
+    Ok(())
+}
+
+/// A `song.ini` with another value for this key, or without it if that's empty.
+fn with_field(ini: &str, key: &str, value: &str) -> String {
+    let is_it = |l: &str| l.split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key));
+    let mut lines: Vec<String> = ini.lines().map(String::from).collect();
+    let at = lines.iter().position(|l| is_it(l));
+    lines.retain(|l| !is_it(l));
+    if !value.is_empty() {
+        let at = at.unwrap_or_else(|| lines.iter().rposition(|l| l.contains('=')).map_or(lines.len(), |i| i + 1));
+        lines.insert(at, format!("{key} = {value}"));
+    }
+    lines.join("\n") + "\n"
+}
+
+/// Note down where in a repository a song is from, and which version of it this is.
+pub fn note_origin(folder: &Path, origin: &str, version: &str) -> Result<()> {
+    let mut marker = marker(folder).context("there are no notes about this song")?;
+    (marker["origin"], marker["origin_version"]) = (origin.into(), version.into());
+    save_marker(folder, &marker)
+}
+
 /// Note down how a song was made, to recognise it and its settings later.
 pub(crate) fn mark(
     folder: &Path,
@@ -176,5 +221,26 @@ mod tests {
         put("notes.chart", "from an editor");
         assert_eq!(existing_song(&song), Some(Existing::Edited));
         assert_eq!(songs_in(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn details_can_change_without_the_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path();
+        fs::write(song.join("notes.mid"), "notes").unwrap();
+        fs::write(song.join("song.ini"), "[song]\nname = Old\nartist = Band\ncharter = Chartmaker\n").unwrap();
+        mark(song, b"notes", &Settings::default(), None, None).unwrap();
+        let tags = Tags { title: "New".into(), artist: String::new(), genre: "Punk".into(), ..Tags::default() };
+        edit(song, &tags, 25.0).unwrap();
+        let ini = || fs::read_to_string(song.join("song.ini")).unwrap();
+        assert_eq!(
+            ini(),
+            "[song]\nname = New\nartist = Unknown artist\ncharter = Chartmaker\ngenre = Punk\ndelay = 25\n"
+        );
+        edit(song, &Tags { genre: String::new(), ..tags }, 0.0).unwrap();
+        assert_eq!(ini(), "[song]\nname = New\nartist = Unknown artist\ncharter = Chartmaker\n");
+        note_origin(song, "a/b/c.chartpack", "1").unwrap();
+        assert_eq!(existing_song(song), Some(Existing::Current));
+        assert_eq!(settings(&marker(song).unwrap()).nudge_ms, 0.0);
     }
 }

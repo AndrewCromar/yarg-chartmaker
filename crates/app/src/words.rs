@@ -1,10 +1,10 @@
 //! Putting right the words of songs that are already made.
 
-use crate::app::{AMBER, GREEN, RED, song_row};
-use crate::queue::ENGINE;
+use crate::look::{AMBER, GREEN, RED, Row, green};
+use crate::maker::ENGINE;
 use anyhow::{Context, Result};
 use chartmaker::{Engine, Lyrics, Part, Stop, Words, fix_lyrics, songs_in};
-use eframe::egui::{self, Align, Button, Color32, Layout, TextEdit, vec2};
+use eframe::egui::{self, Align, Button, Layout, TextEdit, vec2};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -46,6 +46,8 @@ pub struct WordsWindow {
     mix: String,
     /// Songs somebody sings in, once they've been looked through.
     songs: Option<Vec<Song>>,
+    /// Is this about one song only?
+    single: bool,
     loading: Receiver<Vec<Song>>,
     editor: Option<Editor>,
     fixer: Arc<Fixer>,
@@ -55,19 +57,21 @@ pub struct WordsWindow {
 }
 
 impl WordsWindow {
-    pub fn new(ctx: &egui::Context, pack: &Path, fixer: Arc<Fixer>) -> WordsWindow {
+    pub fn new(ctx: &egui::Context, pack: &Path, only: Option<&Path>, fixer: Arc<Fixer>) -> WordsWindow {
         let (send, loading) = channel();
         let (report, news) = channel();
-        let (ctx, folder) = (ctx.clone(), pack.to_path_buf());
+        let (ctx, folder, single) = (ctx.clone(), pack.to_path_buf(), only.is_some());
+        let only = only.map(Path::to_path_buf);
         std::thread::spawn(move || {
-            let ours = songs_in(&folder).into_iter().filter(|s| s.1.is_replaceable()).map(|s| s.0);
+            let ours = songs_in(&folder).into_iter().filter(|s| s.1.is_replaceable());
+            let ours = ours.filter(|s| only.as_ref().is_none_or(|o| *o == s.0)).map(|s| s.0);
             let song =
                 |folder: PathBuf| Some(Song { lyrics: Lyrics::of(&folder)?, folder, state: State::Idle, typed: None });
             let _ = send.send(ours.filter_map(song).collect());
             ctx.request_repaint();
         });
         let mix = pack.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        WordsWindow { mix, songs: None, loading, editor: None, fixer, stop: Stop::default(), news, report }
+        WordsWindow { mix, songs: None, single, loading, editor: None, fixer, stop: Stop::default(), news, report }
     }
 
     pub fn busy(&self) -> bool {
@@ -106,7 +110,11 @@ impl WordsWindow {
 
     fn take_news(&mut self) {
         if let Ok(songs) = self.loading.try_recv() {
+            let any = !songs.is_empty();
             self.songs = Some(songs);
+            if self.single && any {
+                self.editor = Some(Editor { song: 0, text: self.text_of(0) });
+            }
         }
         for (folder, result) in self.news.try_iter() {
             let Some(song) = self.songs.iter_mut().flatten().find(|s| s.folder == folder) else { continue };
@@ -115,9 +123,18 @@ impl WordsWindow {
                 Some(Ok(lyrics)) => {
                     song.lyrics = lyrics;
                     song.typed = None;
+                    if self.single {
+                        self.editor = Some(Editor { song: 0, text: song.lyrics.text() });
+                    }
                     State::Fixed
                 }
-                Some(Err(why)) => State::Failed(why),
+                Some(Err(why)) => {
+                    if self.single {
+                        let text = song.typed.clone().unwrap_or_else(|| song.lyrics.text());
+                        self.editor = Some(Editor { song: 0, text });
+                    }
+                    State::Failed(why)
+                }
             };
         }
     }
@@ -130,7 +147,7 @@ impl WordsWindow {
         let shown = egui::Modal::new(egui::Id::unique("words")).show(ctx, |ui| {
             ui.set_width(size.x.min(620.0));
             ui.set_height(size.y);
-            if self.editor.is_some() { self.edit(ui) } else { close = self.list(ui) }
+            if self.editor.is_some() { close = self.edit(ui) } else { close = self.list(ui) }
         });
         // Clicking beside it mustn't throw away what's typed, or hide what's going on.
         close || (shown.should_close() && self.editor.is_none() && !self.busy())
@@ -138,7 +155,6 @@ impl WordsWindow {
 
     fn list(&mut self, ui: &mut egui::Ui) -> bool {
         ui.heading(format!("Lyrics in {}", self.mix));
-        ui.label("Looks up the real words and puts them on the singing. Click a song to change its words yourself.");
         let mut close = false;
         let busy = self.busy();
         let songs = self.songs.as_deref().unwrap_or_default();
@@ -159,8 +175,8 @@ impl WordsWindow {
                     }
                 } else if !todo.is_empty() {
                     let text = if todo.len() == 1 { "Fix 1 song".into() } else { format!("Fix {} songs", todo.len()) };
-                    let button = Button::new(text).fill(Color32::from_rgb(40, 110, 70));
-                    let hint = "Only the singing changes. The notes as they were are kept with the backups";
+                    let button = green(text);
+                    let hint = "Looks up the real words and puts them on the singing";
                     fix = ui.add(button).on_hover_text(hint).clicked();
                 } else if songs.iter().any(|s| s.state == State::Fixed) {
                     ui.label("Done. Restart YARG to see the new words");
@@ -196,7 +212,11 @@ impl WordsWindow {
                         _ => "",
                     };
                     let name = song.folder.file_name().unwrap_or_default().to_string_lossy();
-                    if song_row(ui, false, &name, below, &status, color).clicked() && song.state != State::Working {
+                    let below = if below.is_empty() { " " } else { below };
+                    let color = Some(color);
+                    if (Row { name: &name, below, status: &status, color, ..Row::default() }).show(ui).clicked()
+                        && song.state != State::Working
+                    {
                         open = Some(i);
                     }
                 }
@@ -217,18 +237,20 @@ impl WordsWindow {
         self.songs.iter().flatten().nth(song).map(|s| s.lyrics.text()).unwrap_or_default()
     }
 
-    fn edit(&mut self, ui: &mut egui::Ui) {
-        let Some(mut editor) = self.editor.take() else { return };
+    fn edit(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(mut editor) = self.editor.take() else { return false };
         let before = self.text_of(editor.song);
-        let Some(song) = self.songs.iter().flatten().nth(editor.song) else { return };
+        let Some(song) = self.songs.iter().flatten().nth(editor.song) else { return false };
         let unsure: Vec<&str> = song.lyrics.lines.iter().filter(|l| !l.sure).map(|l| l.text.as_str()).collect();
         let whose = song.lyrics.whose;
         ui.heading(song.folder.file_name().unwrap_or_default().to_string_lossy());
-        ui.label("Change what's wrong, or paste all the words over it. Every line is one line in the game.");
+        if let State::Failed(why) = &song.state {
+            ui.colored_label(RED, why);
+        }
         if whose == Words::Real && !unsure.is_empty() {
             ui.colored_label(AMBER, "Lines in this color may be wrong.");
         }
-        let (mut save, mut back) = (false, false);
+        let (mut save, mut back, mut look) = (false, false, false);
         egui::Panel::bottom("word actions").show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -237,7 +259,10 @@ impl WordsWindow {
                 let checked = whose == Words::Real && !unsure.is_empty() && !editor.text.trim().is_empty();
                 let text = if changed || !checked { "Save" } else { "It's all right" };
                 save = ui.add_enabled(changed || checked, Button::new(text)).clicked();
-                back = ui.button("Cancel").clicked();
+                if self.single && whose != Words::Real {
+                    look = ui.button("Look up the real words").clicked();
+                }
+                back = ui.button(if self.single { "Close" } else { "Cancel" }).clicked();
                 if self.busy() {
                     ui.label("Goes in after the songs being worked on");
                 }
@@ -257,14 +282,18 @@ impl WordsWindow {
             };
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let field = TextEdit::multiline(&mut editor.text).desired_width(f32::INFINITY);
-                ui.add(field.layouter(&mut layouter));
+                let field = ui.add(field.layouter(&mut layouter));
+                ui.ctx().accesskit_node_builder(field.id, |node| node.set_label("Lyrics"));
             });
         });
         if save {
             self.fix(ui.ctx(), vec![editor.song], Some(editor.text));
+        } else if look {
+            self.fix(ui.ctx(), vec![editor.song], None);
         } else if !back {
             self.editor = Some(editor);
         }
+        back && self.single
     }
 }
 
@@ -272,5 +301,171 @@ impl WordsWindow {
 impl Drop for WordsWindow {
     fn drop(&mut self) {
         self.stop.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::time::{Duration, Instant};
+
+    type Window = Harness<'static, Option<WordsWindow>>;
+
+    fn window(mix: &Path, only: Option<&Path>, fixer: Arc<Fixer>) -> Window {
+        let words = WordsWindow::new(&egui::Context::default(), mix, only, fixer);
+        let show = |ui: &mut egui::Ui, words: &mut Option<WordsWindow>| {
+            if words.as_mut().is_some_and(|w| w.show(ui.ctx())) {
+                *words = None;
+            }
+        };
+        Harness::builder().with_size(vec2(820.0, 600.0)).build_ui_state(show, Some(words))
+    }
+
+    fn wait(harness: &mut Window, done: impl Fn(&Option<WordsWindow>) -> bool) {
+        let start = Instant::now();
+        while !done(harness.state()) {
+            assert!(start.elapsed() < Duration::from_secs(20), "timed out");
+            std::thread::sleep(Duration::from_millis(10));
+            harness.step();
+        }
+        harness.run_steps(3);
+    }
+
+    #[test]
+    fn one_song_by_itself() {
+        use chartmaker::{Line, Lyrics, Words};
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["One", "Two"] {
+            chartmaker::write_test_song(&dir.path().join(name)).unwrap();
+        }
+        let fixer: Arc<Fixer> = Arc::new(|_: &Path, given: Option<&str>, _: &Stop| {
+            anyhow::ensure!(given.is_some(), "its lyrics can't be found");
+            let line = |l: &str| Line { text: l.into(), sure: true };
+            Ok(Lyrics { whose: Words::Given, lines: given.unwrap_or_default().lines().map(line).collect() })
+        });
+        let mut harness = window(dir.path(), Some(&dir.path().join("Two")), fixer);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| w.editor.is_some()));
+        harness.get_by_label("Two");
+        harness.get_by_label("Look up the real words").click();
+        harness.run_steps(3);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| w.editor.is_some()));
+        harness.get_by_label("its lyrics can't be found");
+        let field = harness.get_by_role(egui::accesskit::Role::MultilineTextInput);
+        field.focus();
+        field.type_text(" sung");
+        harness.run_steps(3);
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| w.editor.is_some()));
+        let text = harness.get_by_role(egui::accesskit::Role::MultilineTextInput).value();
+        assert!(text.is_some_and(|t| t.contains("sung")));
+        harness.get_by_label("Close").click();
+        harness.run_steps(3);
+        assert!(harness.state().is_none());
+    }
+
+    #[test]
+    fn words_can_be_put_right() {
+        use chartmaker::{Line, Lyrics, Words};
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("Songs/Sung");
+        std::fs::create_dir_all(&pack).unwrap();
+        let line = |text: &str, sure| Line { text: text.into(), sure };
+        // Finds the words of one song, but not of the other.
+        let fixer: Arc<Fixer> = Arc::new(move |folder: &Path, given: Option<&str>, _: &Stop| {
+            anyhow::ensure!(!folder.ends_with("Some Band - Two"), "its lyrics can't be found");
+            Ok(match given {
+                Some(text) => Lyrics { whose: Words::Given, lines: text.lines().map(|l| line(l, true)).collect() },
+                None => Lyrics {
+                    whose: Words::Real,
+                    lines: vec![line("The first line", true), line("Mumble mumble", false)],
+                },
+            })
+        });
+        for name in ["One", "Two"] {
+            chartmaker::write_test_song(&pack.join(format!("Some Band - {name}"))).unwrap();
+        }
+        let mut harness = window(&pack, None, fixer);
+        harness.run_steps(3);
+        let start = Instant::now();
+        while harness.query_by_label("Fix 2 songs").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the songs weren't found");
+            std::thread::sleep(Duration::from_millis(20));
+            harness.step();
+        }
+        harness.get_by_label("Fix 2 songs").click();
+        harness.run_steps(2);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| !w.busy()));
+        harness.get_by_label("Done. Restart YARG to see the new words");
+        harness.get_by_label("Some Band - One").click();
+        harness.run_steps(3);
+        harness.get_by_label("It's all right").click();
+        harness.run_steps(2);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| !w.busy()));
+        harness.get_by_label("Close").click();
+        harness.run_steps(3);
+        assert!(harness.state().is_none());
+    }
+
+    #[test]
+    fn typed_words_wait_their_turn() {
+        use chartmaker::{Line, Lyrics, Words};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("Songs/Sung");
+        std::fs::create_dir_all(&pack).unwrap();
+        for name in ["One", "Two"] {
+            chartmaker::write_test_song(&pack.join(format!("Some Band - {name}"))).unwrap();
+        }
+        let (go, works) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (may_go, does_work) = (go.clone(), works.clone());
+        let fixer: Arc<Fixer> = Arc::new(move |_: &Path, given: Option<&str>, _: &Stop| {
+            while !may_go.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            anyhow::ensure!(does_work.load(Ordering::Relaxed), "the engine is unwell");
+            let line = |l: &str| Line { text: l.into(), sure: true };
+            Ok(Lyrics { whose: Words::Given, lines: given.unwrap_or("Found").lines().map(line).collect() })
+        });
+        let mut harness = window(&pack, None, fixer);
+        harness.run_steps(3);
+        let start = Instant::now();
+        while harness.query_by_label("Fix 2 songs").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the songs weren't found");
+            std::thread::sleep(Duration::from_millis(20));
+            harness.step();
+        }
+        let type_words = |harness: &mut Harness<Option<WordsWindow>>, words: &str| {
+            let field = harness.get_by_role(egui::accesskit::Role::MultilineTextInput);
+            field.focus();
+            field.type_text(words);
+            harness.run_steps(3);
+        };
+        // One is still busy when the words for the other are saved.
+        harness.get_by_label("Some Band - One").click();
+        harness.run_steps(3);
+        type_words(&mut harness, " one");
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        harness.get_by_label("Some Band - Two").click();
+        harness.run_steps(3);
+        type_words(&mut harness, " two");
+        harness.get_by_label("Goes in after the songs being worked on");
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        harness.get_by_label("2 to go");
+        go.store(true, Ordering::Relaxed);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| !w.busy()));
+        // It didn't work, but what was typed is still there to save again.
+        works.store(true, Ordering::Relaxed);
+        harness.get_by_label("Some Band - Two").click();
+        harness.run_steps(3);
+        let typed = harness.get_by_role(egui::accesskit::Role::MultilineTextInput).value();
+        assert!(typed.is_some_and(|t| t.contains("two")));
+        harness.get_by_label("Save").click();
+        harness.run_steps(3);
+        wait(&mut harness, |w| w.as_ref().is_some_and(|w| !w.busy()));
+        harness.get_by_label("Done. Restart YARG to see the new words");
     }
 }

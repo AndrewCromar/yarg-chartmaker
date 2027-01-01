@@ -4,29 +4,36 @@ Each feature has an issue, which says how far it is. This file is the overview a
 
 | Feature | Issue | State |
 | --- | --- | --- |
-| A window that's just a link box and a progress bar | #1 | in v1.1.0-alpha.3, to be tried by hand |
+| A window that's just a link box and a progress bar | #1 | replaced by #5 |
 | Say when a long list is finished | #2 | in v1.1.0-alpha.3, to be tried by hand |
 | Choose which versions to update to | #3 | in v1.1.0-alpha.3, to be tried by hand |
-| Share songs as one file, without the music | #4 | in v1.1.0-alpha.4, to be tried by hand |
+| Share songs as files, without the music | #4 | in v1.1.0-alpha.4, to be tried by hand |
+| One window for everything | #5 | in v1.2.0-alpha.1, to be tried by hand |
+| Get songs from repos | #6 | in v1.2.0-alpha.1, to be tried by hand |
 
 Work happens on the `next` branch. Test versions (`-alpha`) are released from there. A finished version
 is only released once it has been tried by hand.
 
-## The easiest window
+## The window
 
-There are three windows, each with a button to the next: **easy** (new), **simple** and **advanced**.
-Easy is what opens the first time, and after updating from a version without it. Anyone who had chosen
-advanced stays there.
+One window instead of the easy, simple and advanced ones: **mixes | songs | options**.
 
-- Easy has a link box that also takes dropped files, one progress bar, where songs go with a Change
-  button, and nothing else to decide.
-- A song's mix is fixed when it's added there: the playlist's name, the dropped folder's name, or
-  `Unsorted`. In the other windows songs go in the chosen mix, as before.
-- The same song in two playlists is made for both. A song its mix already has is skipped.
-- Anything needed first (the engine and yt-dlp) is downloaded as soon as something is added,
-  which waits until that's done.
-- Songs that failed are counted at the end, with one button to try them all again.
-- What wasn't finished is saved with the settings and carries on the next time.
+- Nothing is there that isn't a button, a name or how a song is doing. The bar at the bottom only shows while
+  something's going on, or when there's an update.
+- Songs are added to the picked mix: links, a whole playlist, music files and `.chartpack` files, all in one go. A
+  new mix can also be made from a link to a playlist, which names it.
+- A new name or timing is just saved. Anything else about the notes means making the song again.
+- Deleting goes to the system's trash. Notes somebody changed by hand are only replaced after asking, and kept as a backup.
+- What wasn't finished is saved and carries on the next time.
+- The engine is asked about when the app opens. Songs from a repo don't need it.
+
+## Repos
+
+- A repo has a folder for each mix, with a file for each song. The app asks GitHub what's in it when it opens,
+  which takes one or two requests, and only gets a song's file when it's added.
+- Songs are matched one by one: by where they came from, their name, or their link. So a song is never added
+  twice, whatever mix it's in. A repo's mix and your own mix with the same name stay two things.
+- GitHub gives every file a fingerprint. When it's another one than the song was added with, there's an update.
 
 ## Notifications
 
@@ -35,21 +42,19 @@ isn't needed for anything. If the system can't show it, nothing happens.
 
 ## Updates
 
-The check when the app opens stays. In the advanced window there's also a list of releases, a button to
+The check when the app opens stays. In the settings there's also a list of releases, a button to
 look again, and an option for test versions, which starts out on for people who already use one.
 Older versions are in the list too, to go back when a test version turns out bad.
 
 ## Sharing
 
-- A pack is one file, for one song or a whole mix. It's readable text.
+- Every song is saved as a file of its own. Files with several songs, from before, still work.
 - Music and pictures are never in it. Lyrics aren't either: the pack says which word of which text
   goes on which note, and the text is looked up again.
 - To find a song in somebody's files, a pack describes which pitches get louder at every moment. That
   can't be played. It also finds the place where a song was shortened, so that isn't stored.
 - The music is moved to fit the notes, never the other way round.
 - Added songs count as somebody's own work, so updating a mix leaves them alone.
-- Next: installing from a repo of packs, by name or from a list in the app. After that, a new look for
-  the windows.
 
 ## Ideas, not planned
 
